@@ -166,10 +166,8 @@ public class ClientTelemetryCache {
             return null;
         }
         if (System.currentTimeMillis() - entry.receivedTimeMs > EXPIRE_MS) {
-            if (!PinnedTargetManager.isPinned(pos)) {
-                CACHE.remove(pos);
-                return null;
-            }
+            CACHE.remove(pos);
+            return null;
         }
         return entry;
     }

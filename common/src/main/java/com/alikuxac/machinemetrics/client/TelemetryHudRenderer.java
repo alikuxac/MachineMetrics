@@ -57,6 +57,8 @@ public class TelemetryHudRenderer {
     private static BlockPos lastLocalSamplePos = null;
     private static Direction lastLocalSampleFace = null;
     private static TelemetryData lastLocalSampleData = null;
+    private record LocalPinnedSample(TelemetryData data, long timeMs) {}
+    private static final java.util.Map<BlockPos, LocalPinnedSample> PINNED_LOCAL_SAMPLES = new java.util.HashMap<>();
 
     private static int computeConfigSignature() {
         return java.util.Objects.hash(
@@ -137,6 +139,7 @@ public class TelemetryHudRenderer {
         cachedPinnedLinesPos = null;
         cachedPinnedLinesFace = null;
         cachedPinnedMachineName = null;
+        PINNED_LOCAL_SAMPLES.clear();
     }
 
     private static List<HudLine> withCustomMetrics(List<HudLine> lines, BlockPos pos, Direction face) {
@@ -211,6 +214,7 @@ public class TelemetryHudRenderer {
         }
 
         PinnedTargetManager.tick(mc);
+        if (!InspectionGate.canInspect(mc.player)) return;
         PinnedTargetManager.pollIfDue(mc);
 
         boolean isPinned = PinnedTargetManager.isPinned();
@@ -229,7 +233,8 @@ public class TelemetryHudRenderer {
         }
 
         if (!KubeJsBridge.shouldInspect(mc.player, targetPos)) {
-            return;
+            targetPos = null;
+            hitFace = null;
         }
 
         long now = System.currentTimeMillis();
@@ -259,7 +264,7 @@ public class TelemetryHudRenderer {
                 lastSentFace = hitFace;
                 try {
                     if (mc.getConnection() != null) {
-                        NetworkPlatform.sendToServer(new RequestTelemetryPayload(targetPos, hitFace, targetPos.equals(pinnedPos)));
+                        NetworkPlatform.sendToServer(new RequestTelemetryPayload(targetPos, hitFace, PinnedTargetManager.isPinned(targetPos)));
                     }
                 } catch (Exception ignored) {
                 }
@@ -268,9 +273,9 @@ public class TelemetryHudRenderer {
 
         int pinnedBorderColor = ClientConfig.parseHexColor(ClientConfig.PINNED_BORDER_COLOR, 0xFFFFD700);
 
-        if (targetPos != null && isPinned && targetPos.equals(pinnedPos)) {
+        if (targetPos != null && isPinned && PinnedTargetManager.getTargets().size() == 1 && targetPos.equals(pinnedPos)) {
             TelemetryData data = ClientTelemetryCache.get(targetPos);
-            if (data.isEmpty()) {
+            if (data.isEmpty() || (data.targetedFace() != null && data.targetedFace() != hitFace)) {
                 data = sampler.sample(targetPos, hitFace);
             }
             List<HudLine> lines = new ArrayList<>();
@@ -289,7 +294,7 @@ public class TelemetryHudRenderer {
         int[] hoverBox = null;
         if (targetPos != null) {
             TelemetryData data = ClientTelemetryCache.get(targetPos);
-            if (data.isEmpty()) {
+            if (data.isEmpty() || (data.targetedFace() != null && data.targetedFace() != hitFace)) {
                 boolean sameTarget = targetPos.equals(lastLocalSamplePos) && hitFace == lastLocalSampleFace;
                 if (sameTarget && lastLocalSampleData != null && (now - lastLocalSampleMs) < LOCAL_SAMPLE_INTERVAL_MS) {
                     data = lastLocalSampleData;
@@ -314,21 +319,27 @@ public class TelemetryHudRenderer {
             }
         }
 
-        if (isPinned) {
-            TelemetryData pinnedData = ClientTelemetryCache.get(pinnedPos);
-            if (pinnedData.isEmpty()) {
-                pinnedData = sampler.sample(pinnedPos, pinnedFace);
-            }
-            List<HudLine> pinnedLines = new ArrayList<>();
-            if (pinnedData != null && !pinnedData.isEmpty()) {
-                String pinnedName = PinnedTargetManager.getPinnedMachineName();
-                if (pinnedName == null) {
-                    pinnedName = getCachedMachineName(mc, pinnedPos);
+        if (isPinned && (PinnedTargetManager.getTargets().size() > 1
+                || KubeJsBridge.shouldInspect(mc.player, pinnedPos))) {
+            List<HudLine> pinnedLines;
+            if (PinnedTargetManager.getTargets().size() > 1) {
+                pinnedLines = buildWatchlistLines(mc, sampler, now);
+            } else {
+                TelemetryData pinnedData = ClientTelemetryCache.get(pinnedPos);
+                if (pinnedData.isEmpty()) {
+                    pinnedData = sampler.sample(pinnedPos, pinnedFace);
                 }
-                MetricResolver.EtaResult eta = ClientTelemetryCache.getEta(pinnedPos);
-                pinnedLines = getCachedPinnedLines(pinnedName, pinnedData, eta, pinnedPos, pinnedFace);
+                pinnedLines = new ArrayList<>();
+                if (pinnedData != null && !pinnedData.isEmpty()) {
+                    String pinnedName = PinnedTargetManager.getPinnedMachineName();
+                    if (pinnedName == null) {
+                        pinnedName = getCachedMachineName(mc, pinnedPos);
+                    }
+                    MetricResolver.EtaResult eta = ClientTelemetryCache.getEta(pinnedPos);
+                    pinnedLines = getCachedPinnedLines(pinnedName, pinnedData, eta, pinnedPos, pinnedFace);
+                }
+                pinnedLines = withCustomMetrics(pinnedLines, pinnedPos, pinnedFace);
             }
-            pinnedLines = withCustomMetrics(pinnedLines, pinnedPos, pinnedFace);
             if (!pinnedLines.isEmpty()) {
                 if (hoverBox != null) {
                     ClientConfig.HudAnchor anchor = ClientConfig.HUD_ANCHOR != null ? ClientConfig.HUD_ANCHOR.get() : ClientConfig.HudAnchor.TOP_LEFT;
@@ -347,6 +358,37 @@ public class TelemetryHudRenderer {
                 }
             }
         }
+    }
+
+    private static List<HudLine> buildWatchlistLines(Minecraft mc, ClientSampler sampler, long now) {
+        List<HudLine> lines = new ArrayList<>();
+        lines.add(new HudLine(Component.translatable("machinemetrics.pin.watchlist"),
+                ClientConfig.parseHexColor(ClientConfig.COLOR_HEADER, 0x00FFCC)));
+        PINNED_LOCAL_SAMPLES.keySet().removeIf(pos -> !PinnedTargetManager.isPinned(pos));
+        for (var target : PinnedTargetManager.getTargets()) {
+            if (!KubeJsBridge.shouldInspect(mc.player, target.pos())) continue;
+            TelemetryData data = ClientTelemetryCache.get(target.pos());
+            if (data.isEmpty()) {
+                LocalPinnedSample local = PINNED_LOCAL_SAMPLES.get(target.pos());
+                if (local == null || now - local.timeMs() >= LOCAL_SAMPLE_INTERVAL_MS) {
+                    local = new LocalPinnedSample(sampler.sample(target.pos(), target.face()), now);
+                    PINNED_LOCAL_SAMPLES.put(target.pos(), local);
+                }
+                data = local.data();
+            }
+            boolean missing = data == null || data.isEmpty();
+            var state = missing ? null : data.bottleneckState();
+            boolean bottleneck = state == TelemetryData.BottleneckState.STARVED
+                    || state == TelemetryData.BottleneckState.CLOGGED || state == TelemetryData.BottleneckState.OVERLOADED;
+            Component status = missing ? Component.translatable("machinemetrics.pin.unavailable")
+                    : MetricResolver.getStateComponent(state);
+            MutableComponent row = Component.literal(bottleneck ? "! " : "  ")
+                    .append(target.machineName() + " (" + target.pos().toShortString() + ") | ")
+                    .append(status);
+            if (bottleneck) row.withStyle(ChatFormatting.BOLD);
+            lines.add(new HudLine(row, bottleneck ? 0xFFFFAA55 : 0xFFCCCCCC));
+        }
+        return lines.size() > 1 ? lines : List.of();
     }
 
     public static List<HudLine> buildHudLines(String machineName, TelemetryData data) {
@@ -1091,11 +1133,9 @@ public class TelemetryHudRenderer {
         int borderColor = overrideBorderColor != -1 ? overrideBorderColor
                 : ClientConfig.parseHexColor(ClientConfig.BORDER_COLOR, 0xFF00FFCC);
 
-        // Backdrop & Outline
         graphics.fill(renderX, renderY, renderX + boxWidth, renderY + boxHeight, bgColor);
         graphics.renderOutline(renderX, renderY, boxWidth, boxHeight, borderColor);
 
-        // Render sequential lines
         int currentY = renderY + paddingY;
         for (HudLine line : lines) {
             graphics.drawString(font, line.text(), renderX + paddingX, currentY, line.color());

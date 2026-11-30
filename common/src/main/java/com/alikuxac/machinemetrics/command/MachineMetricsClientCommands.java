@@ -4,8 +4,6 @@ import com.alikuxac.machinemetrics.client.HudPositionScreen;
 import com.alikuxac.machinemetrics.client.KeyBindings;
 import com.alikuxac.machinemetrics.client.MetricResolver;
 import com.alikuxac.machinemetrics.client.PinnedTargetManager;
-import com.alikuxac.machinemetrics.network.RequestTelemetryPayload;
-import com.alikuxac.machinemetrics.platform.network.NetworkPlatform;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -82,12 +80,13 @@ public final class MachineMetricsClientCommands {
                 IntegerArgumentType.getInteger(ctx, "y"),
                 IntegerArgumentType.getInteger(ctx, "z")
         );
+        if (!mc.level.hasChunkAt(pos)) return 0;
         String name = MetricResolver.getBlockOrMachineName(mc.level, pos);
-        PinnedTargetManager.pin(pos, Direction.UP, mc.level, name);
-        try {
-            NetworkPlatform.sendToServer(new RequestTelemetryPayload(pos, Direction.UP));
-        } catch (Throwable ignored) {
+        if (!PinnedTargetManager.pin(pos, Direction.UP, mc.level, name)) {
+            PinnedTargetManager.showLimitMessage(mc);
+            return 0;
         }
+        PinnedTargetManager.pollIfDue(mc);
         mc.player.displayClientMessage(Component.translatable("machinemetrics.command.pin.pinned",
                         name, pos.toShortString()).withStyle(ChatFormatting.GOLD), true);
         return 1;

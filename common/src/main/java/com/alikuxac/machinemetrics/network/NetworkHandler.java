@@ -1,6 +1,7 @@
 package com.alikuxac.machinemetrics.network;
 
 import com.alikuxac.machinemetrics.client.ClientTelemetryCache;
+import com.alikuxac.machinemetrics.client.PinnedTargetManager;
 import com.alikuxac.machinemetrics.config.ServerConfig;
 import com.alikuxac.machinemetrics.platform.Services;
 import com.alikuxac.machinemetrics.platform.network.NetworkPlatform;
@@ -100,98 +101,131 @@ public class NetworkHandler {
                 TelemetryHeartbeatPayload.STREAM_CODEC,
                 NetworkHandler::handleHeartbeatPayload
         );
+
+        registrar.playToServer(RequestPinnedTelemetryPayload.class, RequestPinnedTelemetryPayload.TYPE,
+                RequestPinnedTelemetryPayload.STREAM_CODEC, NetworkHandler::handlePinnedRequest);
+        registrar.playToClient(PinnedTargetLimitPayload.class, PinnedTargetLimitPayload.TYPE,
+                PinnedTargetLimitPayload.STREAM_CODEC, (payload, context) ->
+                        context.enqueueWork(() -> PinnedTargetManager.setServerLimit(payload.limit())));
+    }
+
+    private static boolean allowDispatch(ServerPlayer player) {
+        long now = System.currentTimeMillis();
+        cleanupStaleEntries(now);
+        int maxPerSecond = ServerConfig.MAX_REQUESTS_PER_SECOND != null ? ServerConfig.MAX_REQUESTS_PER_SECOND.get() : 20;
+        return allowRequest(player.getUUID(), now, maxPerSecond)
+                && TelemetryRuntime.allowInterval(player.getUUID(), now);
+    }
+
+    private static void handlePinnedRequest(RequestPinnedTelemetryPayload payload, NetworkPlatform.Context context) {
+        context.enqueueWork(() -> {
+            ServerPlayer player = context.player();
+            if (player == null) return;
+            int limit = ServerConfig.MAX_PINNED_TARGETS.get();
+            if (payload.targets().isEmpty()) {
+                cleanupStaleEntries(System.currentTimeMillis());
+                if (allowRequest(player.getUUID(), System.currentTimeMillis(), ServerConfig.MAX_REQUESTS_PER_SECOND.get())) {
+                    context.reply(new PinnedTargetLimitPayload(limit));
+                }
+                return;
+            }
+            if (!allowDispatch(player)) return;
+            context.reply(new PinnedTargetLimitPayload(limit));
+            java.util.Set<BlockPos> seen = new java.util.HashSet<>();
+            for (var target : payload.targets().stream().limit(limit).toList()) {
+                if (seen.add(target.pos())) {
+                    sampleTarget(new RequestTelemetryPayload(target.pos(), target.face(), true), context, player);
+                }
+            }
+        });
     }
 
     private static void handleRequestPayload(RequestTelemetryPayload payload, NetworkPlatform.Context context) {
         context.enqueueWork(() -> {
             ServerPlayer serverPlayer = context.player();
-            if (serverPlayer != null) {
-                BlockPos targetPos = payload.targetPos();
-                if (targetPos == null) {
-                    return;
-                }
-
-                boolean pinned = payload.pinned();
-                double maxRange = ServerConfig.MAX_REQUEST_RANGE != null ? ServerConfig.MAX_REQUEST_RANGE.get() : 12.0;
-                if (serverPlayer.isScoping() && !pinned) {
-                    maxRange = Math.max(maxRange, 34.0);
-                }
-                if (pinned) {
-                    double maxPinnedDistance = ServerConfig.MAX_PINNED_DISTANCE != null
-                            ? ServerConfig.MAX_PINNED_DISTANCE.get() : 12.0;
-                    maxRange = Math.min(maxRange, maxPinnedDistance);
-                }
-                if (!serverPlayer.blockPosition().closerThan(targetPos, maxRange)) {
-                    return;
-                }
-
-                ServerLevel serverLevel = serverPlayer.serverLevel();
-                if (!serverLevel.isLoaded(targetPos)) {
-                    boolean allowUnloaded = pinned && ServerConfig.ALLOW_PINNED_IN_UNLOADED_CHUNKS != null
-                            && ServerConfig.ALLOW_PINNED_IN_UNLOADED_CHUNKS.get();
-                    if (!allowUnloaded) {
-                        return;
-                    }
-                    serverLevel.getChunkAt(targetPos);
-                }
-
-                long now = System.currentTimeMillis();
-                cleanupStaleEntries(now);
-                int maxPerSecond = ServerConfig.MAX_REQUESTS_PER_SECOND != null ? ServerConfig.MAX_REQUESTS_PER_SECOND.get() : 20;
-                if (!allowRequest(serverPlayer.getUUID(), now, maxPerSecond)) {
-                    return;
-                }
-                if (!TelemetryRuntime.allowInterval(serverPlayer.getUUID(), now)) {
-                    return;
-                }
-                TelemetryRuntime.noteRequest(serverPlayer.getUUID());
-
-                Direction hitFace = payload.hitFace();
-                long scanStartNanos = System.nanoTime();
-                TelemetryData data = Services.SERVER_SAMPLER.sample(serverLevel, targetPos, hitFace);
-                long scanNanos = System.nanoTime() - scanStartNanos;
-
-                short disabledMask = 0;
-                if (ServerConfig.ALLOW_ITEMS != null && !ServerConfig.ALLOW_ITEMS.get()) {
-                    disabledMask |= TelemetryData.MASK_ITEMS;
-                }
-                if (ServerConfig.ALLOW_FLUIDS != null && !ServerConfig.ALLOW_FLUIDS.get()) {
-                    disabledMask |= TelemetryData.MASK_FLUIDS;
-                }
-                if (ServerConfig.ALLOW_ENERGY != null && !ServerConfig.ALLOW_ENERGY.get()) {
-                    disabledMask |= TelemetryData.MASK_ENERGY;
-                }
-                if (ServerConfig.ALLOW_KINETIC != null && !ServerConfig.ALLOW_KINETIC.get()) {
-                    disabledMask |= TelemetryData.MASK_KINETIC;
-                }
-                if (ServerConfig.ALLOW_CHEMICALS != null && !ServerConfig.ALLOW_CHEMICALS.get()) {
-                    disabledMask |= TelemetryData.MASK_CHEMICALS;
-                }
-                if (ServerConfig.ALLOW_SIDE_METRICS != null && !ServerConfig.ALLOW_SIDE_METRICS.get()) {
-                    disabledMask |= TelemetryData.MASK_SIDES;
-                }
-                if (ServerConfig.ALLOW_REDSTONE != null && !ServerConfig.ALLOW_REDSTONE.get()) {
-                    disabledMask |= TelemetryData.MASK_REDSTONE;
-                }
-
-                byte stateHash = data.stateHash();
-                SentKey key = new SentKey(serverPlayer.getUUID(), serverLevel.dimension(), targetPos, hitFace);
-                SentEntry lastSent = LAST_SENT_TO_CLIENT.get(key);
-                boolean unchanged = lastSent != null && lastSent.stateHash() == stateHash
-                        && !data.hasSignificantDelta(lastSent.data);
-                if (unchanged && now - lastSent.timestampMs() < FULL_RESYNC_INTERVAL_MS) {
-                    context.reply(new TelemetryHeartbeatPayload(targetPos));
-                    TelemetryRuntime.noteReply(scanNanos);
-                    return;
-                }
-
-                LAST_SENT_TO_CLIENT.put(key, new SentEntry(data, stateHash, now));
-                enforceSentEntryCap(now);
-                SyncTelemetryPayload response = SyncTelemetryPayload.from(targetPos, data, disabledMask);
-                context.reply(response);
-                TelemetryRuntime.noteReply(scanNanos);
+            if (serverPlayer != null && allowDispatch(serverPlayer)) {
+                sampleTarget(payload, context, serverPlayer);
             }
         });
+    }
+
+    private static void sampleTarget(RequestTelemetryPayload payload, NetworkPlatform.Context context, ServerPlayer serverPlayer) {
+        BlockPos targetPos = payload.targetPos();
+        if (targetPos == null) {
+            return;
+        }
+
+        boolean pinned = payload.pinned();
+        double maxRange = ServerConfig.MAX_REQUEST_RANGE != null ? ServerConfig.MAX_REQUEST_RANGE.get() : 12.0;
+        if (serverPlayer.isScoping() && !pinned) {
+            maxRange = Math.max(maxRange, 34.0);
+        }
+        if (pinned) {
+            double maxPinnedDistance = ServerConfig.MAX_PINNED_DISTANCE != null
+                    ? ServerConfig.MAX_PINNED_DISTANCE.get() : 12.0;
+            maxRange = Math.min(maxRange, maxPinnedDistance);
+        }
+        if (!serverPlayer.blockPosition().closerThan(targetPos, maxRange)) {
+            return;
+        }
+
+        ServerLevel serverLevel = serverPlayer.serverLevel();
+        if (!serverLevel.isLoaded(targetPos)) {
+            boolean allowUnloaded = pinned && ServerConfig.ALLOW_PINNED_IN_UNLOADED_CHUNKS != null
+                    && ServerConfig.ALLOW_PINNED_IN_UNLOADED_CHUNKS.get();
+            if (!allowUnloaded) {
+                return;
+            }
+            serverLevel.getChunkAt(targetPos);
+        }
+
+        long now = System.currentTimeMillis();
+        TelemetryRuntime.noteRequest(serverPlayer.getUUID());
+
+        Direction hitFace = payload.hitFace();
+        long scanStartNanos = System.nanoTime();
+        TelemetryData data = Services.SERVER_SAMPLER.sample(serverLevel, targetPos, hitFace);
+        long scanNanos = System.nanoTime() - scanStartNanos;
+
+        short disabledMask = 0;
+        if (ServerConfig.ALLOW_ITEMS != null && !ServerConfig.ALLOW_ITEMS.get()) {
+            disabledMask |= TelemetryData.MASK_ITEMS;
+        }
+        if (ServerConfig.ALLOW_FLUIDS != null && !ServerConfig.ALLOW_FLUIDS.get()) {
+            disabledMask |= TelemetryData.MASK_FLUIDS;
+        }
+        if (ServerConfig.ALLOW_ENERGY != null && !ServerConfig.ALLOW_ENERGY.get()) {
+            disabledMask |= TelemetryData.MASK_ENERGY;
+        }
+        if (ServerConfig.ALLOW_KINETIC != null && !ServerConfig.ALLOW_KINETIC.get()) {
+            disabledMask |= TelemetryData.MASK_KINETIC;
+        }
+        if (ServerConfig.ALLOW_CHEMICALS != null && !ServerConfig.ALLOW_CHEMICALS.get()) {
+            disabledMask |= TelemetryData.MASK_CHEMICALS;
+        }
+        if (ServerConfig.ALLOW_SIDE_METRICS != null && !ServerConfig.ALLOW_SIDE_METRICS.get()) {
+            disabledMask |= TelemetryData.MASK_SIDES;
+        }
+        if (ServerConfig.ALLOW_REDSTONE != null && !ServerConfig.ALLOW_REDSTONE.get()) {
+            disabledMask |= TelemetryData.MASK_REDSTONE;
+        }
+
+        byte stateHash = data.stateHash();
+        SentKey key = new SentKey(serverPlayer.getUUID(), serverLevel.dimension(), targetPos, hitFace);
+        SentEntry lastSent = LAST_SENT_TO_CLIENT.get(key);
+        boolean unchanged = lastSent != null && lastSent.stateHash() == stateHash
+                && !data.hasSignificantDelta(lastSent.data);
+        if (unchanged && now - lastSent.timestampMs() < FULL_RESYNC_INTERVAL_MS) {
+            context.reply(new TelemetryHeartbeatPayload(targetPos));
+            TelemetryRuntime.noteReply(scanNanos);
+            return;
+        }
+
+        LAST_SENT_TO_CLIENT.put(key, new SentEntry(data, stateHash, now));
+        enforceSentEntryCap(now);
+        SyncTelemetryPayload response = SyncTelemetryPayload.from(targetPos, data, disabledMask);
+        context.reply(response);
+        TelemetryRuntime.noteReply(scanNanos);
     }
 
     private static void handleSyncPayload(SyncTelemetryPayload payload, NetworkPlatform.Context context) {

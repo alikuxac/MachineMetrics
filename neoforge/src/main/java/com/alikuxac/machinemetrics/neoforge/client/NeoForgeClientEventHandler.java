@@ -42,13 +42,13 @@ public class NeoForgeClientEventHandler {
 
     @SubscribeEvent
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
-        PinnedTargetManager.unpin();
+        PinnedTargetManager.reset();
         ClientTelemetryCache.clear();
     }
 
     @SubscribeEvent
     public static void onPlayerClone(ClientPlayerNetworkEvent.Clone event) {
-        PinnedTargetManager.unpin();
+        PinnedTargetManager.reset();
         ClientTelemetryCache.clear();
     }
 

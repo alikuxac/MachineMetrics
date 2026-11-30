@@ -6,7 +6,6 @@ public class ServerConfig {
 
     public static final Config.Spec SPEC;
 
-    // Feature Toggles (default: true)
     public static final Config.Value<Boolean> ALLOW_ITEMS;
     public static final Config.Value<Boolean> ALLOW_FLUIDS;
     public static final Config.Value<Boolean> ALLOW_ENERGY;
@@ -16,14 +15,13 @@ public class ServerConfig {
     public static final Config.Value<Boolean> ALLOW_AE2;
     public static final Config.Value<Boolean> ALLOW_REDSTONE;
 
-    // Debug
     public static final Config.Value<Boolean> DEBUG_LOGGING;
 
-    // Synchronization & Throttling
     public static final Config.Value<Double> STORAGE_SYNC_DEADBAND_PERCENT;
     public static final Config.Value<Double> MAX_REQUEST_RANGE;
     public static final Config.Value<Integer> MAX_REQUESTS_PER_SECOND;
     public static final Config.Value<Double> MAX_PINNED_DISTANCE;
+    public static final Config.Value<Integer> MAX_PINNED_TARGETS;
     public static final Config.Value<Boolean> ALLOW_PINNED_IN_UNLOADED_CHUNKS;
 
     static {
@@ -87,6 +85,10 @@ public class ServerConfig {
         MAX_REQUESTS_PER_SECOND = builder
                 .comment("Maximum telemetry request packets processed per player per second (0 = unlimited)")
                 .defineInRange("max_requests_per_second", 20, 0, 200);
+
+        MAX_PINNED_TARGETS = builder
+                .comment("Maximum number of machines in each player's pinned watchlist (1-4)")
+                .defineInRange("max_pinned_targets", 4, 1, 4);
 
         MAX_PINNED_DISTANCE = builder
                 .comment("Maximum distance (in blocks) a player may keep a pinned target polled. "

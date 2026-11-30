@@ -10,8 +10,8 @@ Machine Metrics registers `/machinemetrics` and its alias `/mm`. Client utilitie
 | :--- | :--- |
 | `/mm hud toggle` | Toggle the telemetry HUD overlay. |
 | `/mm hud position` | Open the HUD position editor screen. |
-| `/mm pin clear` | Clear the pinned machine target. |
-| `/mm pin pos <x> <y> <z>` | Pin a machine by block coordinates. |
+| `/mm pin clear` | Clear every machine from the pinned watchlist. |
+| `/mm pin pos <x> <y> <z>` | Add a loaded machine to the watchlist, up to the server's pin limit (default four). |
 
 ---
 

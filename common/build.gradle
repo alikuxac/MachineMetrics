@@ -32,3 +32,24 @@ dependencies {
     compileOnly("dev.latvian.mods:kubejs-neoforge:${rootProject.kubejs_version}") { transitive = false }
     compileOnly("dev.latvian.mods:rhino:${rootProject.rhino_version}") { transitive = false }
 }
+
+sourceSets.test {
+    compileClasspath += sourceSets.main.compileClasspath
+    runtimeClasspath += sourceSets.main.compileClasspath
+}
+
+tasks.register('watchlistTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.WatchlistTest'
+}
+tasks.named('check') { dependsOn 'watchlistTest' }
+
+tasks.register('pinnedPayloadTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.PinnedPayloadTest'
+}
+tasks.named('check') { dependsOn 'pinnedPayloadTest' }

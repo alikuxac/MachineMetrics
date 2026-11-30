@@ -159,14 +159,17 @@ Control item gating requirements and extended spyglass reach:
   spyglassRaycastDistance = 32.0
 ```
 
-- **Inspection Gate**: When `requireInspectionItem = true`, the HUD only activates if the player holds an item matching `inspectionItemTags` in either the main hand or offhand. When unmet, HUD rendering is suspended and outbound network request packets are completely suppressed (0% server polling overhead).
+- **Inspection Gate**: When `requireInspectionItem = true`, the HUD only activates if the player holds an item matching `inspectionItemTags` in either the main hand or offhand. Otherwise, the client hides the HUD and stops sending telemetry requests.
 - **Spyglass Zoom**: When aiming with a Spyglass (`player.isScoping()`), client raycast reach dynamically extends up to `spyglassRaycastDistance` (default 32 blocks) with matching server distance tolerance to inspect distant or elevated machinery without scaffolding.
 
-### Pinned Target Overlay
+### Pinned Target Watchlist
 
 - **Hotkey**: Press `H` (configurable under Controls > Machine Metrics > Pin/Freeze Target Telemetry) while targeting a block to pin its telemetry.
 - **Dual-Overlay Stacking**: Renders as an independent overlay framed with `pinned_border_color` (`#FFFFD700`) and a `[PINNED]` badge, stacked directly below the active crosshair hover HUD.
-- **Persistent Polling**: Continues polling at 5 Hz even when looking away or inspecting other blocks.
+- **Persistent Polling**: Refreshes the watchlist in one bounded packet at 4 Hz even when looking away or inspecting other blocks.
+- **Multiple Machines**: Pin up to four machines. Press the pin key on a pinned machine to remove only that machine; press it while looking into empty space, or use `/mm pin clear`, to clear the watchlist. `/mm pin pos <x> <y> <z>` adds a loaded target without replacing existing pins.
+- **Watchlist HUD**: Two or more pins use compact rows with machine names, coordinates, and status. Active `STARVED`, `CLOGGED`, and `OVERLOADED` bottlenecks use bold text and an `!` marker. A single pin retains its detailed overlay.
+- **Server Limit**: `sync.max_pinned_targets` in `machinemetrics-server.toml` defaults to `4` (range `1-4`). The server enforces and sends this limit to clients. Lowering it retains the oldest pins. Existing distance, loaded-chunk, rate, and inspection restrictions still apply. Client-only installations use a four-machine limit.
 - **Auto-Unpin**: Automatically unpins if the block entity is broken/replaced, leaves chunk render distance, or the player changes dimensions.
 
 ### Colors (`[colors]`)

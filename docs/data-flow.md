@@ -40,7 +40,7 @@ sequenceDiagram
 
 When the player points their crosshair at a block:
 
-1. **Inspection Gate Verification**: `InspectionGate.canInspect(player)` checks if `requireInspectionItem` is active. If enabled, the player must hold an item matching `inspectionItemTags` (`#c:tools/wrench`, `minecraft:spyglass`) in either their main hand or offhand. If unmet, HUD rendering is suspended and outbound packet dispatch is aborted (0% network overhead).
+1. **Inspection Gate Verification**: `InspectionGate.canInspect(player)` checks if `requireInspectionItem` is active. If enabled, the player must hold an item matching `inspectionItemTags` (`#c:tools/wrench`, `minecraft:spyglass`) in either their main hand or offhand. Otherwise, the client hides the HUD and stops sending telemetry requests.
 2. **Raycast & Zoom Mode**: 
    - Under standard view, `InspectionGate.performRaycast(mc)` uses vanilla block reach (~4.5 blocks).
    - When the player is scoping with a Spyglass (`player.isScoping()`), reach extends up to `spyglassRaycastDistance` (default 32.0 blocks) through `mc.level.clip(...)`.
@@ -172,11 +172,13 @@ flowchart LR
 
 - **Target Switching**: When the crosshair leaves a block, `ClientTelemetryCache.remove(targetPos)` clears the hover client cache to prevent stale data when returning to that position.
 - **Pinned Target Retention & Unpin Triggers**:
-  - `PinnedTargetManager` maintains polling at 5 Hz for `(pinnedPos, pinnedDimension)` independently of crosshair target switching.
+  - `PinnedTargetManager` maintains up to four `(pos, face, dimension, block, name)` targets. At 4 Hz it sends a bounded `RequestPinnedTelemetryPayload` snapshot independently of crosshair target switching.
+  - The server applies packet throttling once per snapshot, enforces `sync.max_pinned_targets`, deduplicates positions, and checks distance and chunk restrictions on each target before sampling. Replies use the existing per-position sync/heartbeat packets; `PinnedTargetLimitPayload` tells the client the authoritative cap.
+  - Two or more pins render a compact watchlist with labeled bottlenecks. Expired telemetry is discarded after two seconds so a pinned status cannot remain indefinitely stale.
   - Automatically unpins when:
     1. The target block is broken, replaced, or becomes Air (`lost_destroyed`).
     2. The player moves beyond chunk render distance (`lost_out_of_range`).
     3. The player switches dimensions (`lost_dimension`).
-    4. The player presses the pin hotkey (`H`) again.
+    4. The player presses the pin hotkey (`H`) on that target again. Pressing it while looking into empty space or using `/mm pin clear` clears all pins.
 - **Server Cache Expiration**: Inactive targets in `ServerTelemetrySampler.CACHE` expire after 10 seconds without requests.
 - **Inert Blocks**: Blocks lacking compatible capability providers stay in `INERT_BLOCK_CACHE` for 5 seconds to bypass redundant capability checks on building blocks.

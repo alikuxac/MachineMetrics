@@ -18,6 +18,7 @@ Machine Metrics is a client-side and server-synced telemetry HUD for Minecraft. 
   - `CLOGGED`: Output buffer or connected pipe is full.
   - `IDLE`: Machine is inactive (throughput numbers hide automatically).
 - **HUD Layout:**
+  - Pin up to four machines and monitor their bottleneck states in a compact watchlist (server-configurable limit).
   - Auto-resizing box based on active lines.
   - Drag-and-drop position editor in the pause menu.
   - Switches between anchors (`TOP_LEFT`, `TOP_RIGHT`, `BOTTOM_LEFT`, `BOTTOM_RIGHT`, `CROSSHAIR`).
