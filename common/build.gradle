@@ -27,6 +27,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 dependencies {
+    testImplementation 'org.mockito:mockito-core:5.14.2'
     compileOnly "mekanism:Mekanism:${rootProject.mekanism_version}:api"
     compileOnly "org.appliedenergistics:appliedenergistics2:${rootProject.ae2_version}:api"
     compileOnly("dev.latvian.mods:kubejs-neoforge:${rootProject.kubejs_version}") { transitive = false }
@@ -53,3 +54,55 @@ tasks.register('pinnedPayloadTest', JavaExec) {
     mainClass = 'com.alikuxac.machinemetrics.telemetry.PinnedPayloadTest'
 }
 tasks.named('check') { dependsOn 'pinnedPayloadTest' }
+
+tasks.register('compatRegistryTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.compat.CompatRegistryTest'
+}
+tasks.named('check') { dependsOn 'compatRegistryTest' }
+
+tasks.register('reflectTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.compat.ReflectTest'
+}
+tasks.named('check') { dependsOn 'reflectTest' }
+
+tasks.register('genericCompatInspectorTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.compat.GenericCompatInspectorTest'
+}
+tasks.named('check') { dependsOn 'genericCompatInspectorTest' }
+
+tasks.register('energyBufferLookupTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.platform.storage.EnergyBufferLookupTest'
+}
+tasks.named('check') { dependsOn 'energyBufferLookupTest' }
+
+tasks.register('mekanismBoundingBlockTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.compat.MekanismBoundingBlockTest'
+}
+tasks.named('check') { dependsOn 'mekanismBoundingBlockTest' }
+
+tasks.register('storageCapacityReaderTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources-aka-client-extra.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.storage.BlockCapacityReaderTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+tasks.named('check') { dependsOn 'storageCapacityReaderTest' }

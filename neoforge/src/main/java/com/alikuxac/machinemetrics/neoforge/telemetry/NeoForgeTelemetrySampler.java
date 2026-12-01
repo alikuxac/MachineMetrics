@@ -15,6 +15,7 @@ import com.alikuxac.machinemetrics.storage.BlockCapacityReader.StorageCapacity;
 import com.alikuxac.machinemetrics.telemetry.DirectionalCapabilityScanner;
 import com.alikuxac.machinemetrics.telemetry.RedstoneData;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
+import com.alikuxac.machinemetrics.platform.storage.EnergyStorage;
 import com.alikuxac.machinemetrics.platform.storage.ItemStorage;
 import com.alikuxac.machinemetrics.platform.storage.FluidStorage;
 import com.alikuxac.machinemetrics.platform.storage.StorageAccess;
@@ -27,7 +28,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.capabilities.Capabilities;
-import net.neoforged.neoforge.energy.IEnergyStorage;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.items.IItemHandler;
 import org.slf4j.Logger;
@@ -243,7 +243,7 @@ public class NeoForgeTelemetrySampler {
         }
         int[] fluidTanks = allTankAmounts.toIntArray();
 
-        IEnergyStorage energyStorage = resolveEnergyStorage(level, pos, hitFace);
+        EnergyStorage energyStorage = resolveEnergyStorage(level, pos, hitFace);
         if (energyStorage != null) {
             int maxCap = energyStorage.getMaxEnergyStored();
             if (maxCap > 0) {
@@ -695,26 +695,8 @@ public class NeoForgeTelemetrySampler {
         }
     }
 
-    private static IEnergyStorage resolveEnergyStorage(Level level, BlockPos pos, Direction hitFace) {
-        if (hitFace != null) {
-            IEnergyStorage s = safeEnergy(level, pos, hitFace);
-            if (s != null && s.getMaxEnergyStored() > 0) return s;
-        }
-        IEnergyStorage s = safeEnergy(level, pos, null);
-        if (s != null && s.getMaxEnergyStored() > 0) return s;
-        for (Direction side : Direction.values()) {
-            s = safeEnergy(level, pos, side);
-            if (s != null && s.getMaxEnergyStored() > 0) return s;
-        }
-        return null;
-    }
-
-    private static IEnergyStorage safeEnergy(Level level, BlockPos pos, Direction side) {
-        try {
-            return level.getCapability(Capabilities.EnergyStorage.BLOCK, pos, side);
-        } catch (Throwable ignored) {
-            return null;
-        }
+    private static EnergyStorage resolveEnergyStorage(Level level, BlockPos pos, Direction hitFace) {
+        return StorageAccess.energyBuffer(level, pos, hitFace);
     }
 
     private static void cleanupStaleEntries(long now) {

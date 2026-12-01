@@ -6,15 +6,23 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 public final class CompatRegistry {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(CompatRegistry.class);
 
     public static final String NAMESPACE_AE2 = "appeng";
     public static final String NAMESPACE_MEKANISM = "mekanism";
     public static final String NAMESPACE_CREATE = "create";
+    public static final String NAMESPACE_THERMAL = "thermal";
+    public static final String NAMESPACE_GTCEU = "gtceu";
+    public static final String NAMESPACE_GREGTECH = "gregtech";
     public static final String NAMESPACE_FUNCTIONAL_STORAGE = "functionalstorage";
     public static final String NAMESPACE_STORAGE_DRAWERS = "storagedrawers";
     public static final String NAMESPACE_SOPHISTICATED_STORAGE = "sophisticatedstorage";
@@ -24,6 +32,8 @@ public final class CompatRegistry {
 
     private static final Map<Block, String> NAMESPACE_CACHE = new ConcurrentHashMap<>();
     private static final Map<Block, String> PATH_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Boolean> FAILED_ADAPTERS = new ConcurrentHashMap<>();
+    private static final ThreadLocal<AdapterCall> ACTIVE_ADAPTER = new ThreadLocal<>();
 
     private CompatRegistry() {
     }
@@ -128,6 +138,59 @@ public final class CompatRegistry {
             return false;
         }
         return pathOf(level, pos).toLowerCase(java.util.Locale.ROOT).contains(fragment.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    public static <T> T runAdapter(String adapterId, Supplier<T> adapterCall, T fallback) {
+        if (adapterId == null || adapterId.isEmpty() || adapterCall == null) {
+            return fallback;
+        }
+        if (FAILED_ADAPTERS.containsKey(adapterId)) {
+            return fallback;
+        }
+
+        AdapterCall previous = ACTIVE_ADAPTER.get();
+        AdapterCall current = new AdapterCall(previous);
+        ACTIVE_ADAPTER.set(current);
+        try {
+            T result = adapterCall.get();
+            if (current.failure != null) {
+                disableAdapter(adapterId, current.failure);
+                return fallback;
+            }
+            return result;
+        } catch (Throwable failure) {
+            disableAdapter(adapterId, failure);
+            return fallback;
+        } finally {
+            if (previous == null) {
+                ACTIVE_ADAPTER.remove();
+            } else {
+                ACTIVE_ADAPTER.set(previous);
+            }
+        }
+    }
+
+    static void reportAdapterFailure(Throwable failure) {
+        for (AdapterCall current = ACTIVE_ADAPTER.get(); current != null; current = current.parent) {
+            if (current.failure == null) {
+                current.failure = failure;
+            }
+        }
+    }
+
+    private static void disableAdapter(String adapterId, Throwable failure) {
+        if (FAILED_ADAPTERS.putIfAbsent(adapterId, Boolean.TRUE) == null) {
+            LOGGER.warn("Disabling compatibility adapter '{}' for this session after a failure", adapterId, failure);
+        }
+    }
+
+    private static final class AdapterCall {
+        private final AdapterCall parent;
+        private Throwable failure;
+
+        private AdapterCall(AdapterCall parent) {
+            this.parent = parent;
+        }
     }
 
     public static boolean isModLoaded(String modId) {

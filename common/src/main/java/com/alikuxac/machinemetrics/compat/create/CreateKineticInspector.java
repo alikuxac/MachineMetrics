@@ -1,12 +1,13 @@
 package com.alikuxac.machinemetrics.compat.create;
 
 import com.alikuxac.machinemetrics.compat.Reflect;
+import com.alikuxac.machinemetrics.compat.CompatRegistry;
+import java.lang.invoke.MethodHandle;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
-import java.lang.reflect.Method;
 import java.util.Optional;
 
 public class CreateKineticInspector {
@@ -47,14 +48,14 @@ public class CreateKineticInspector {
     private static Boolean createLoadedCache = null;
     private static Class<?> kineticBlockEntityClass = null;
 
-    private static Method getSpeedMethod = null;
-    private static Method calculateAddedStressCapacityMethod = null;
-    private static Method calculateStressAppliedMethod = null;
-    private static Method isOverStressedMethod = null;
-    private static Method getOrCreateNetworkMethod = null;
-    private static Method getNetworkCapacityMethod = null;
-    private static Method calculateNetworkStressMethod = null;
-    private static Method getRotationSpeedModifierMethod = null;
+    private static MethodHandle getSpeedMethod = null;
+    private static MethodHandle calculateAddedStressCapacityMethod = null;
+    private static MethodHandle calculateStressAppliedMethod = null;
+    private static MethodHandle isOverStressedMethod = null;
+    private static MethodHandle getOrCreateNetworkMethod = null;
+    private static MethodHandle getNetworkCapacityMethod = null;
+    private static MethodHandle calculateNetworkStressMethod = null;
+    private static MethodHandle getRotationSpeedModifierMethod = null;
 
     public static boolean isCreateLoaded() {
         if (createLoadedCache == null) {
@@ -62,24 +63,25 @@ public class CreateKineticInspector {
                 kineticBlockEntityClass = Class.forName("com.simibubi.create.content.kinetics.base.KineticBlockEntity");
                 createLoadedCache = true;
 
-                getSpeedMethod = Reflect.findMethod(kineticBlockEntityClass, "getSpeed");
-                calculateAddedStressCapacityMethod = Reflect.findMethod(kineticBlockEntityClass, 
+                getSpeedMethod = Reflect.findMethodHandle(kineticBlockEntityClass, "getSpeed");
+                calculateAddedStressCapacityMethod = Reflect.findMethodHandle(kineticBlockEntityClass,
                         "calculateAddedStressCapacity", "getStressCapacity", "getCapacity");
-                calculateStressAppliedMethod = Reflect.findMethod(kineticBlockEntityClass, 
+                calculateStressAppliedMethod = Reflect.findMethodHandle(kineticBlockEntityClass,
                         "calculateStressApplied", "getConsumptiveStress", "getStress");
-                isOverStressedMethod = Reflect.findMethod(kineticBlockEntityClass, "isOverStressed", "isOverstressed");
-                getOrCreateNetworkMethod = Reflect.findMethod(kineticBlockEntityClass, "getOrCreateNetwork", "getNetwork");
+                isOverStressedMethod = Reflect.findMethodHandle(kineticBlockEntityClass, "isOverStressed", "isOverstressed");
+                getOrCreateNetworkMethod = Reflect.findMethodHandle(kineticBlockEntityClass, "getOrCreateNetwork", "getNetwork");
 
                 try {
                     Class<?> networkClass = Class.forName("com.simibubi.create.content.kinetics.base.KineticNetwork");
-                    getNetworkCapacityMethod = Reflect.findMethod(networkClass, "getCapacity", "calculateCapacity", "getActualCapacity");
-                    calculateNetworkStressMethod = Reflect.findMethod(networkClass, "calculateStress", "getStress", "calculateStressApplied");
+                    getNetworkCapacityMethod = Reflect.findMethodHandle(networkClass, "getCapacity", "calculateCapacity", "getActualCapacity");
+                    calculateNetworkStressMethod = Reflect.findMethodHandle(networkClass, "calculateStress", "getStress", "calculateStressApplied");
                 } catch (Throwable ignored) {}
 
                 try {
-                    getRotationSpeedModifierMethod = kineticBlockEntityClass.getMethod("getRotationSpeedModifier", net.minecraft.core.Direction.class);
+                    getRotationSpeedModifierMethod = Reflect.findMethodHandleTyped(kineticBlockEntityClass,
+                            new Class<?>[]{net.minecraft.core.Direction.class}, "getRotationSpeedModifier");
                 } catch (Throwable ignored) {
-                    getRotationSpeedModifierMethod = Reflect.findMethod(kineticBlockEntityClass, "getRotationSpeedModifier");
+                    getRotationSpeedModifierMethod = Reflect.findMethodHandle(kineticBlockEntityClass, "getRotationSpeedModifier");
                 }
 
             } catch (Throwable e) {
@@ -89,11 +91,11 @@ public class CreateKineticInspector {
         return createLoadedCache;
     }
 
-    private static Method findMethod(Class<?> clazz, String... names) {
-        return Reflect.findMethod(clazz, names);
+    private static MethodHandle findMethod(Class<?> clazz, String... names) {
+        return Reflect.findMethodHandle(clazz, names);
     }
 
-    private static Float invokeFloat(Method method, Object target) {
+    private static Float invokeFloat(MethodHandle method, Object target) {
         return Reflect.invokeFloat(method, target);
     }
 
@@ -106,6 +108,10 @@ public class CreateKineticInspector {
     }
 
     public static Optional<KineticData> inspectKinetic(Level level, BlockPos pos, net.minecraft.core.Direction hitFace) {
+        return CompatRegistry.runAdapter("create.kinetic", () -> inspectKineticInternal(level, pos, hitFace), Optional.empty());
+    }
+
+    private static Optional<KineticData> inspectKineticInternal(Level level, BlockPos pos, net.minecraft.core.Direction hitFace) {
         if (level == null || pos == null || !isCreateLoaded() || kineticBlockEntityClass == null) {
             return Optional.empty();
         }
@@ -122,7 +128,7 @@ public class CreateKineticInspector {
             float effectiveSpeed = baseSpeed;
             if (hitFace != null && getRotationSpeedModifierMethod != null) {
                 try {
-                    Object modObj = getRotationSpeedModifierMethod.invoke(be, hitFace);
+                    Object modObj = Reflect.invokeSafe(getRotationSpeedModifierMethod, be, hitFace);
                     if (modObj instanceof Number mod) {
                         float modifier = mod.floatValue();
                         if (modifier != 0f) {
@@ -139,7 +145,7 @@ public class CreateKineticInspector {
             float finalStress = 0f;
 
             if (getOrCreateNetworkMethod != null) {
-                Object network = getOrCreateNetworkMethod.invoke(be);
+                Object network = Reflect.invokeSafe(getOrCreateNetworkMethod, be);
                 if (network != null) {
                     Float netCap = invokeFloat(getNetworkCapacityMethod, network);
                     if (netCap == null) netCap = invokeFloat(findMethod(network.getClass(), "getCapacity", "calculateCapacity", "getActualCapacity", "capacity"), network);
@@ -168,7 +174,7 @@ public class CreateKineticInspector {
 
             boolean isOverstressed = false;
             if (isOverStressedMethod != null) {
-                Object overObj = isOverStressedMethod.invoke(be);
+                Object overObj = Reflect.invokeSafe(isOverStressedMethod, be);
                 if (overObj instanceof Boolean b) {
                     isOverstressed = b;
                 }

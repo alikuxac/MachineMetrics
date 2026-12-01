@@ -165,13 +165,15 @@ public class BlockCapacityReader {
         long selectedCurrent = 0L;
         long selectedMax = 0L;
         boolean selectedInfinite = false;
+        boolean preferEnergyBuffer = totalEnergyMax > 0 && totalItemMax <= 512 && totalFluidMax == 0;
 
         if (hitFace != null) {
             if (hitFaceHasFluids && !hitFaceHasItems && !hitFaceHasEnergy && totalFluidMax > 0) {
                 selectedType = StorageType.FLUID;
             } else if (hitFaceHasEnergy && !hitFaceHasItems && !hitFaceHasFluids && totalEnergyMax > 0) {
                 selectedType = StorageType.ENERGY;
-            } else if (hitFaceHasItems && !hitFaceHasFluids && !hitFaceHasEnergy && totalItemMax > 0) {
+            } else if (hitFaceHasItems && !hitFaceHasFluids && !hitFaceHasEnergy && totalItemMax > 0
+                    && !preferEnergyBuffer) {
                 selectedType = StorageType.ITEM;
             }
         }
@@ -191,7 +193,7 @@ public class BlockCapacityReader {
                 selectedType = StorageType.FLUID;
             } else if (totalFluidMax > 0 && (totalItemMax <= 512 || totalFluidMax >= totalItemMax)) {
                 selectedType = StorageType.FLUID;
-            } else if (totalEnergyMax > 0 && totalItemMax <= 512 && totalFluidMax == 0) {
+            } else if (preferEnergyBuffer) {
                 selectedType = StorageType.ENERGY;
             } else if (totalItemMax > 0 && totalItemMax > totalFluidMax) {
                 selectedType = StorageType.ITEM;
@@ -264,16 +266,6 @@ public class BlockCapacityReader {
     }
 
     private static EnergyStorage resolveEnergyStorage(Level level, BlockPos pos, Direction hitFace) {
-        if (hitFace != null) {
-            EnergyStorage s = StorageAccess.energy(level, pos, hitFace);
-            if (s != null && s.getMaxEnergyStored() > 0) return s;
-        }
-        EnergyStorage s = StorageAccess.energy(level, pos, null);
-        if (s != null && s.getMaxEnergyStored() > 0) return s;
-        for (Direction side : Direction.values()) {
-            s = StorageAccess.energy(level, pos, side);
-            if (s != null && s.getMaxEnergyStored() > 0) return s;
-        }
-        return null;
+        return StorageAccess.energyBuffer(level, pos, hitFace);
     }
 }

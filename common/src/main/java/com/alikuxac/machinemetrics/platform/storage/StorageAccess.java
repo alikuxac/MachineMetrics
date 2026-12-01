@@ -1,10 +1,12 @@
 package com.alikuxac.machinemetrics.platform.storage;
 
+import com.alikuxac.machinemetrics.compat.mekanism.MekanismBoundingBlockInspector;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 
 import javax.annotation.Nullable;
+import java.util.function.Function;
 
 public final class StorageAccess {
 
@@ -53,6 +55,31 @@ public final class StorageAccess {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    public static EnergyStorage energyBuffer(Level level, BlockPos pos, @Nullable Direction hitFace) {
+        if (level == null || pos == null || !level.isLoaded(pos)) return null;
+        EnergyStorage buffer = findEnergyBuffer(hitFace, side -> energy(level, pos, side));
+        if (buffer != null) return buffer;
+
+        BlockPos mainPos = MekanismBoundingBlockInspector.mainPosition(level.getBlockEntity(pos));
+        if (mainPos == null || mainPos.equals(pos) || !level.isLoaded(mainPos)) return null;
+        return findEnergyBuffer(null, side -> energy(level, mainPos, side));
+    }
+
+    static EnergyStorage findEnergyBuffer(@Nullable Direction hitFace, Function<Direction, EnergyStorage> lookup) {
+        if (hitFace != null) {
+            EnergyStorage buffer = lookup.apply(hitFace);
+            if (buffer != null && buffer.getMaxEnergyStored() > 0) return buffer;
+        }
+        EnergyStorage buffer = lookup.apply(null);
+        if (buffer != null && buffer.getMaxEnergyStored() > 0) return buffer;
+        for (Direction side : Direction.values()) {
+            if (side == hitFace) continue;
+            buffer = lookup.apply(side);
+            if (buffer != null && buffer.getMaxEnergyStored() > 0) return buffer;
+        }
+        return null;
     }
 
     public static boolean hasAdjacentItemTarget(Level level, BlockPos pos, Direction side) {

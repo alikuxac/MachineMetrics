@@ -1,9 +1,11 @@
 package com.alikuxac.machinemetrics.telemetry;
 
 import com.alikuxac.machinemetrics.compat.CompatRegistry;
+import com.alikuxac.machinemetrics.compat.GenericCompatInspector;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismChemicalInspector;
+import com.alikuxac.machinemetrics.compat.mekanism.MekanismHeatInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismTransporterInspector;
 import com.alikuxac.machinemetrics.compat.storage.DrawerStorageAdapter;
 import com.alikuxac.machinemetrics.compat.storage.SophisticatedStorageAdapter;
@@ -54,6 +56,9 @@ public abstract class AbstractTelemetrySampler {
             CompatRegistry.NAMESPACE_AE2,
             CompatRegistry.NAMESPACE_MEKANISM,
             CompatRegistry.NAMESPACE_CREATE,
+            CompatRegistry.NAMESPACE_THERMAL,
+            CompatRegistry.NAMESPACE_GTCEU,
+            CompatRegistry.NAMESPACE_GREGTECH,
             CompatRegistry.NAMESPACE_FUNCTIONAL_STORAGE,
             CompatRegistry.NAMESPACE_STORAGE_DRAWERS,
             CompatRegistry.NAMESPACE_SOPHISTICATED_STORAGE,
@@ -61,7 +66,9 @@ public abstract class AbstractTelemetrySampler {
     );
 
     private static boolean isCompatModBlock(Level level, BlockPos pos) {
-        return COMPAT_NAMESPACES.contains(CompatRegistry.namespaceOf(level, pos));
+        String namespace = CompatRegistry.namespaceOf(level, pos);
+        return COMPAT_NAMESPACES.contains(namespace)
+                || namespace.startsWith(CompatRegistry.NAMESPACE_THERMAL + "_");
     }
 
     private static void markInert(Level level, BlockPos pos, long now) {
@@ -163,6 +170,8 @@ public abstract class AbstractTelemetrySampler {
         int maxFluid = 0;
         int currentEnergy = 0;
         int maxEnergy = 0;
+        boolean hasCompatEnergy = false;
+        boolean compatibilityActive = false;
 
         boolean hasAnyCapability = false;
 
@@ -314,9 +323,41 @@ public abstract class AbstractTelemetrySampler {
                 int maxCap = energyStorage.getMaxEnergyStored();
                 if (maxCap > 0) {
                     hasAnyCapability = true;
+                    hasCompatEnergy = true;
                     currentEnergy += energyStorage.getEnergyStored();
                     maxEnergy += maxCap;
                 }
+            }
+        }
+
+        String namespace = CompatRegistry.namespaceOf(level, pos);
+        if (CompatRegistry.NAMESPACE_THERMAL.equals(namespace)
+                || namespace.startsWith(CompatRegistry.NAMESPACE_THERMAL + "_")
+                || CompatRegistry.NAMESPACE_MEKANISM.equals(namespace)
+                || CompatRegistry.NAMESPACE_GTCEU.equals(namespace)
+                || CompatRegistry.NAMESPACE_GREGTECH.equals(namespace)) {
+            String adapterId = CompatRegistry.NAMESPACE_THERMAL.equals(namespace)
+                    || namespace.startsWith(CompatRegistry.NAMESPACE_THERMAL + "_") ? "thermal.series"
+                    : CompatRegistry.NAMESPACE_MEKANISM.equals(namespace) ? "mekanism.machine" : "gtceu";
+            GenericCompatInspector.Metrics modMetrics = CompatRegistry.runAdapter(
+                    adapterId, () -> GenericCompatInspector.inspect(be, namespace), GenericCompatInspector.Metrics.EMPTY);
+            compatibilityActive = modMetrics.active();
+            if (modMetrics.recognized() && (modMetrics.energyAvailable() || compatibilityActive)) {
+                hasAnyCapability = true;
+            }
+            if (allowEnergy && !hasCompatEnergy && modMetrics.energyAvailable()) {
+                currentEnergy = saturatingEnergyAdd(currentEnergy, modMetrics.energyStored());
+                maxEnergy = saturatingEnergyAdd(maxEnergy, modMetrics.energyCapacity());
+                hasCompatEnergy = true;
+            }
+        }
+
+        if (allowEnergy && !hasCompatEnergy && CompatRegistry.NAMESPACE_MEKANISM.equals(namespace)) {
+            MekanismHeatInspector.HeatMetrics heat = MekanismHeatInspector.inspect(level, pos, hitFace, be);
+            if (heat.available()) {
+                currentEnergy = saturatingEnergyAdd(currentEnergy, heat.heatEnergy());
+                hasCompatEnergy = true;
+                hasAnyCapability = true;
             }
         }
 
@@ -377,7 +418,8 @@ public abstract class AbstractTelemetrySampler {
             markInert(level, pos, now);
             return TelemetryData.empty();
         }
-        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && !hasKinetic && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
+        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && !hasCompatEnergy && !compatibilityActive
+                && !hasKinetic && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
             markInert(level, pos, now);
             return TelemetryData.empty();
         }
@@ -467,7 +509,8 @@ public abstract class AbstractTelemetrySampler {
             itemThroughput = transporterOpt.get().throughputRate();
         }
 
-        boolean hasImmediateActivity = itemThroughput > 0.001f || fluidThroughput > 0.001f || Math.abs(energyDelta) > 0.1f || Math.abs(kineticSpeed) > 0.001f;
+        boolean hasImmediateActivity = itemThroughput > 0.001f || fluidThroughput > 0.001f || Math.abs(energyDelta) > 0.1f
+                || Math.abs(kineticSpeed) > 0.001f || compatibilityActive;
         if (hasImmediateActivity) {
             history.lastActiveTimeMs = now;
             history.lastItemTp = Math.max(history.lastItemTp, itemThroughput);
@@ -558,7 +601,7 @@ public abstract class AbstractTelemetrySampler {
 
         boolean hasItems = maxItems > 0 && !suppressItems;
         boolean hasFluids = maxFluid > 0;
-        boolean hasEnergy = maxEnergy > 0;
+        boolean hasEnergy = maxEnergy > 0 || hasCompatEnergy;
 
         TelemetryData.BottleneckState state;
         if (isOverstressed) {
@@ -732,6 +775,11 @@ public abstract class AbstractTelemetrySampler {
         );
     }
 
+    private static int saturatingEnergyAdd(int current, long additional) {
+        long total = (long) current + additional;
+        return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, total));
+    }
+
     final ItemStorage findItemStorage(Level level, BlockPos pos, Direction hitFace) {
         if (hitFace != null) {
             ItemStorage h = lookupItemStorage(level, pos, hitFace);
@@ -761,17 +809,7 @@ public abstract class AbstractTelemetrySampler {
     }
 
     private EnergyStorage findEnergyStorage(Level level, BlockPos pos, Direction hitFace) {
-        if (hitFace != null) {
-            EnergyStorage s = lookupEnergyStorage(level, pos, hitFace);
-            if (s != null && s.getMaxEnergyStored() > 0) return s;
-        }
-        EnergyStorage s = lookupEnergyStorage(level, pos, null);
-        if (s != null && s.getMaxEnergyStored() > 0) return s;
-        for (Direction side : Direction.values()) {
-            s = lookupEnergyStorage(level, pos, side);
-            if (s != null && s.getMaxEnergyStored() > 0) return s;
-        }
-        return null;
+        return StorageAccess.energyBuffer(level, pos, hitFace);
     }
 
     private static void cleanupStaleEntries(long now) {

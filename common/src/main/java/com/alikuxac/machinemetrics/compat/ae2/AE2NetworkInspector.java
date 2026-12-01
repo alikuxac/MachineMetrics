@@ -11,6 +11,7 @@ import appeng.api.networking.pathing.IPathingService;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.cells.StorageCell;
 import com.alikuxac.machinemetrics.compat.Reflect;
+import com.alikuxac.machinemetrics.compat.CompatRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -19,7 +20,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
-import java.lang.reflect.Method;
+import java.lang.invoke.MethodHandle;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.Optional;
@@ -93,41 +94,25 @@ public class AE2NetworkInspector {
         return ae2LoadedCache;
     }
 
-    /**
-     * Safely reads the player's active power unit selection from AE2's client config/GUI.
-     * Returns "FE", "AE", or null if unavailable / not on client.
-     */
     public static String getClientSelectedPowerUnit() {
         if (!isAE2Loaded()) {
             return null;
         }
-        try {
-            return Ae2Worker.getClientSelectedPowerUnit();
-        } catch (Throwable ignored) {
-            return null;
-        }
+        return CompatRegistry.runAdapter("ae2.client-config", Ae2Worker::getClientSelectedPowerUnit, null);
     }
 
     public static Optional<AE2MetricData> inspectNetwork(Level level, BlockPos pos, Direction side) {
         if (level == null || pos == null || !isAE2Loaded()) {
             return Optional.empty();
         }
-        try {
-            return Ae2Worker.inspectNetwork(level, pos, side);
-        } catch (Throwable ignored) {
-            return Optional.empty();
-        }
+        return CompatRegistry.runAdapter("ae2.network", () -> Ae2Worker.inspectNetwork(level, pos, side), Optional.empty());
     }
 
     public static Optional<AE2CellStorageData> inspectCellStorage(Level level, BlockPos pos) {
         if (level == null || pos == null || !isAE2Loaded()) {
             return Optional.empty();
         }
-        try {
-            return Ae2Worker.inspectCellStorage(level, pos);
-        } catch (Throwable ignored) {
-            return Optional.empty();
-        }
+        return CompatRegistry.runAdapter("ae2.storage", () -> Ae2Worker.inspectCellStorage(level, pos), Optional.empty());
     }
 
     private static final class Ae2Worker {
@@ -135,9 +120,10 @@ public class AE2NetworkInspector {
         private static String getClientSelectedPowerUnit() {
             try {
                 Class<?> aeConfigClass = Class.forName("appeng.core.AEConfig");
-                Object instance = aeConfigClass.getMethod("instance").invoke(null);
+                MethodHandle instanceMethod = Reflect.findMethodHandle(aeConfigClass, "instance");
+                Object instance = Reflect.invokeSafe(instanceMethod, null);
                 if (instance != null) {
-                    Object unit = aeConfigClass.getMethod("getSelectedEnergyUnit").invoke(instance);
+                    Object unit = Reflect.invokeSafe(Reflect.findMethodHandle(aeConfigClass, "getSelectedEnergyUnit"), instance);
                     if (unit != null) {
                         return unit.toString();
                     }
@@ -147,10 +133,6 @@ public class AE2NetworkInspector {
             return null;
         }
 
-        /**
-         * Traverses subnets connected across cross-grid connections (e.g. Quartz Fiber)
-         * using a bounded BFS to prevent circular graph traversal and excessive work.
-         */
         private static SubnetDrainResult calculateSubnetDrain(IGrid rootGrid, int maxDepth) {
             if (rootGrid == null) {
                 return new SubnetDrainResult(0f, 0);
@@ -334,7 +316,7 @@ public class AE2NetworkInspector {
         }
 
         private static Long firstLong(Object target, String... names) {
-            Method m = Reflect.findMethod(target.getClass(), names);
+            MethodHandle m = Reflect.findMethodHandle(target.getClass(), names);
             return Reflect.invokeLong(m, target);
         }
 

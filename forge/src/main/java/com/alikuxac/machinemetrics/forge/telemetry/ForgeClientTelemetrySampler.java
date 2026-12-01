@@ -668,17 +668,7 @@ public class ForgeClientTelemetrySampler {
     }
 
     private static EnergyStorage resolveEnergyStorage(Level level, BlockPos pos, Direction hitFace) {
-        if (hitFace != null) {
-            EnergyStorage s = StorageAccess.energy(level, pos, hitFace);
-            if (s != null && s.getMaxEnergyStored() > 0) return s;
-        }
-        EnergyStorage s = StorageAccess.energy(level, pos, null);
-        if (s != null && s.getMaxEnergyStored() > 0) return s;
-        for (Direction side : Direction.values()) {
-            s = StorageAccess.energy(level, pos, side);
-            if (s != null && s.getMaxEnergyStored() > 0) return s;
-        }
-        return null;
+        return StorageAccess.energyBuffer(level, pos, hitFace);
     }
 
     private static void cleanupStaleEntries(long now) {

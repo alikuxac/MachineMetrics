@@ -1,6 +1,7 @@
 package com.alikuxac.machinemetrics.compat.storage;
 
 import com.alikuxac.machinemetrics.compat.CompatRegistry;
+import com.alikuxac.machinemetrics.compat.Reflect;
 import com.alikuxac.machinemetrics.config.ServerConfig;
 import com.alikuxac.machinemetrics.platform.storage.ItemStorage;
 import com.alikuxac.machinemetrics.platform.storage.StorageAccess;
@@ -15,7 +16,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.lang.reflect.Method;
+import java.lang.invoke.MethodHandle;
 import java.util.Optional;
 
 public class SophisticatedStorageAdapter {
@@ -38,6 +39,10 @@ public class SophisticatedStorageAdapter {
     }
 
     public static Optional<String> resolveDisplayName(Level level, BlockPos pos) {
+        return CompatRegistry.runAdapter("storage.sophisticated", () -> resolveDisplayNameInternal(level, pos), Optional.empty());
+    }
+
+    private static Optional<String> resolveDisplayNameInternal(Level level, BlockPos pos) {
         if (level == null || pos == null || !CompatRegistry.isSophisticatedStorageBlock(level, pos)) {
             return Optional.empty();
         }
@@ -91,8 +96,8 @@ public class SophisticatedStorageAdapter {
 
         for (String methodName : new String[]{"getCustomName", "getDisplayName"}) {
             try {
-                Method m = be.getClass().getMethod(methodName);
-                Object result = m.invoke(be);
+                MethodHandle m = Reflect.findMethodHandle(be.getClass(), methodName);
+                Object result = Reflect.invokeSafe(m, be);
                 if (result instanceof Component comp) {
                     String s = comp.getString();
                     if (s != null && !s.isEmpty()) {
@@ -111,8 +116,8 @@ public class SophisticatedStorageAdapter {
                 "getStorageTier", "getTier", "getMaterial", "getStorageMaterial", "getWoodType"
         }) {
             try {
-                Method m = be.getClass().getMethod(methodName);
-                Object result = m.invoke(be);
+                MethodHandle m = Reflect.findMethodHandle(be.getClass(), methodName);
+                Object result = Reflect.invokeSafe(m, be);
                 if (result != null) {
                     tier = result;
                     break;
@@ -130,8 +135,8 @@ public class SophisticatedStorageAdapter {
         }
 
         try {
-            Method idM = tier.getClass().getMethod("getSerializedName");
-            Object serialized = idM.invoke(tier);
+            MethodHandle idM = Reflect.findMethodHandle(tier.getClass(), "getSerializedName");
+            Object serialized = Reflect.invokeSafe(idM, tier);
             if (serialized != null) {
                 String s = serialized.toString();
                 if (!s.isEmpty()) {
@@ -163,6 +168,10 @@ public class SophisticatedStorageAdapter {
     }
 
     public static Optional<StorageMetricData> inspectStorage(Level level, BlockPos pos, Direction hitFace) {
+        return CompatRegistry.runAdapter("storage.sophisticated", () -> inspectStorageInternal(level, pos, hitFace), Optional.empty());
+    }
+
+    private static Optional<StorageMetricData> inspectStorageInternal(Level level, BlockPos pos, Direction hitFace) {
         if (level == null || pos == null) {
             return Optional.empty();
         }

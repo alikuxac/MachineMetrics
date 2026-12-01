@@ -1,6 +1,7 @@
 package com.alikuxac.machinemetrics.compat.mekanism;
 
 import com.alikuxac.machinemetrics.compat.Reflect;
+import com.alikuxac.machinemetrics.compat.CompatRegistry;
 import mekanism.api.chemical.ChemicalStack;
 import mekanism.api.chemical.IChemicalHandler;
 import mekanism.api.chemical.ISidedChemicalHandler;
@@ -9,8 +10,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.VarHandle;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Optional;
@@ -48,9 +49,9 @@ public class MekanismChemicalInspector {
         try {
             ClassLoader cl = MekanismChemicalInspector.class.getClassLoader();
             Class<?> capabilities = Class.forName("mekanism.common.capabilities.Capabilities", false, cl);
-            Field field = Reflect.findField(capabilities, "CHEMICAL");
+            VarHandle field = Reflect.findFieldHandle(capabilities, "CHEMICAL");
             if (field != null) {
-                Object holder = field.get(null);
+                Object holder = Reflect.readField(field, null);
                 chemicalCapability = unwrapBlockCapability(holder);
             }
         } catch (Throwable ignored) {
@@ -68,8 +69,8 @@ public class MekanismChemicalInspector {
             return holder;
         }
         try {
-            Method block = holder.getClass().getMethod("block");
-            Object unwrapped = block.invoke(holder);
+            MethodHandle block = Reflect.findMethodHandle(holder.getClass(), "block");
+            Object unwrapped = Reflect.invokeSafe(block, holder);
             if (unwrapped != null) {
                 return unwrapped;
             }
@@ -84,11 +85,11 @@ public class MekanismChemicalInspector {
             return null;
         }
         try {
-            java.lang.reflect.Method method = findGetCapabilityMethod();
+            MethodHandle method = findGetCapabilityMethod();
             if (method == null) {
                 return null;
             }
-            Object result = method.invoke(level, cap, pos, side);
+            Object result = Reflect.invokeSafe(method, level, cap, pos, side);
             if (result instanceof IChemicalHandler handler) {
                 return handler;
             }
@@ -97,28 +98,23 @@ public class MekanismChemicalInspector {
         return null;
     }
 
-    private static Method getCapabilityMethod = null;
+    private static MethodHandle getCapabilityMethod = null;
     private static boolean getCapabilityResolved = false;
 
-    private static synchronized Method findGetCapabilityMethod() {
+    private static synchronized MethodHandle findGetCapabilityMethod() {
         if (getCapabilityResolved) {
             return getCapabilityMethod;
         }
         getCapabilityResolved = true;
-        for (Method m : Level.class.getMethods()) {
-            if (!m.getName().equals("getCapability") || m.getParameterCount() != 3) {
-                continue;
-            }
-            Class<?>[] params = m.getParameterTypes();
-            if (params[1] == BlockPos.class) {
-                getCapabilityMethod = m;
-                break;
-            }
-        }
+        getCapabilityMethod = Reflect.findMethodMatching(Level.class, 3, 1, BlockPos.class, "getCapability");
         return getCapabilityMethod;
     }
 
     public static Optional<ChemicalMetricData> inspectChemicals(Level level, BlockPos pos, Direction side) {
+        return CompatRegistry.runAdapter("mekanism.chemical", () -> inspectChemicalsInternal(level, pos, side), Optional.empty());
+    }
+
+    private static Optional<ChemicalMetricData> inspectChemicalsInternal(Level level, BlockPos pos, Direction side) {
         if (level == null || pos == null) {
             return Optional.empty();
         }

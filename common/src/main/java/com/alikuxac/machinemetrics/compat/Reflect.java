@@ -1,176 +1,96 @@
 package com.alikuxac.machinemetrics.compat;
 
-import java.lang.reflect.Field;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.lang.reflect.Method;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class Reflect {
 
-    private static final Map<Class<?>, Map<String, Method>> METHOD_CACHE = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, Map<String, Field>> FIELD_CACHE = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, Map<String, Method>> TYPED_METHOD_CACHE = new ConcurrentHashMap<>();
-
-    private static final Method MISSING_METHOD;
-    private static final Field MISSING_FIELD;
-
-    static {
-        Method m = null;
-        Field f = null;
-        try {
-            m = Reflect.class.getDeclaredMethod("missSentinel");
-            f = Reflect.class.getDeclaredField("METHOD_CACHE");
-        } catch (Throwable ignored) {
-        }
-        MISSING_METHOD = m;
-        MISSING_FIELD = f;
-    }
-
-    private static void missSentinel() {
-    }
+    private static final Map<Class<?>, Map<String, Optional<MethodHandle>>> METHOD_CACHE = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, Map<String, Optional<VarHandle>>> FIELD_CACHE = new ConcurrentHashMap<>();
 
     private Reflect() {
     }
 
-    public static Method findMethod(Class<?> clazz, String... names) {
+    public static MethodHandle findMethodHandle(Class<?> clazz, String... names) {
+        return findMethodHandleTyped(clazz, new Class<?>[0], names);
+    }
+
+    public static MethodHandle findMethodHandleTyped(Class<?> clazz, Class<?>[] parameterTypes, String... names) {
+        if (clazz == null || parameterTypes == null || names == null || names.length == 0) {
+            return null;
+        }
+        String key = methodKey(parameterTypes, names);
+        Optional<MethodHandle> handle = METHOD_CACHE.computeIfAbsent(clazz, c -> new ConcurrentHashMap<>())
+                .computeIfAbsent(key, ignored -> Optional.ofNullable(resolveMethod(clazz, parameterTypes, names)));
+        return handle.orElse(null);
+    }
+
+    public static MethodHandle findMethodMatching(Class<?> clazz, int parameterCount, int parameterIndex,
+            Class<?> parameterType, String... names) {
+        if (clazz == null || parameterType == null || names == null || names.length == 0
+                || parameterIndex < 0 || parameterIndex >= parameterCount) {
+            return null;
+        }
+        String key = "match:" + parameterCount + ':' + parameterIndex + ':' + parameterType.getName() + ':' + cacheKey(names);
+        Optional<MethodHandle> handle = METHOD_CACHE.computeIfAbsent(clazz, c -> new ConcurrentHashMap<>())
+                .computeIfAbsent(key, ignored -> Optional.ofNullable(
+                        resolveMatchingMethod(clazz, parameterCount, parameterIndex, parameterType, names)));
+        return handle.orElse(null);
+    }
+
+    public static VarHandle findFieldHandle(Class<?> clazz, String... names) {
         if (clazz == null || names == null || names.length == 0) {
             return null;
         }
-        Map<String, Method> slot = METHOD_CACHE.computeIfAbsent(clazz, c -> new ConcurrentHashMap<>());
         String key = cacheKey(names);
-        if (slot.containsKey(key)) {
-            Method cached = slot.get(key);
-            return cached == MISSING_METHOD ? null : cached;
-        }
-        Method resolved = resolveMethod(clazz, names);
-        slot.put(key, resolved != null ? resolved : MISSING_METHOD);
-        return resolved;
+        Optional<VarHandle> handle = FIELD_CACHE.computeIfAbsent(clazz, c -> new ConcurrentHashMap<>())
+                .computeIfAbsent(key, ignored -> Optional.ofNullable(resolveField(clazz, names)));
+        return handle.orElse(null);
     }
 
-    public static Method findMethodTyped(Class<?> clazz, Class<?>[] paramTypes, String... names) {
-        if (clazz == null || names == null) {
+    public static Float invokeFloat(MethodHandle method, Object target, Object... args) {
+        Object result = invokeSafe(method, target, args);
+        return result instanceof Number number ? number.floatValue() : null;
+    }
+
+    public static Long invokeLong(MethodHandle method, Object target, Object... args) {
+        Object result = invokeSafe(method, target, args);
+        return result instanceof Number number ? number.longValue() : null;
+    }
+
+    public static Integer invokeInt(MethodHandle method, Object target, Object... args) {
+        Object result = invokeSafe(method, target, args);
+        return result instanceof Number number ? number.intValue() : null;
+    }
+
+    public static Object invokeSafe(MethodHandle method, Object target, Object... args) {
+        if (method == null || args == null) {
             return null;
         }
-        Map<String, Method> slot = TYPED_METHOD_CACHE.computeIfAbsent(clazz, c -> new ConcurrentHashMap<>());
-        String key = typedCacheKey(paramTypes, names);
-        if (slot.containsKey(key)) {
-            Method cached = slot.get(key);
-            return cached == MISSING_METHOD ? null : cached;
-        }
-        Method resolved = resolveMethodTyped(clazz, paramTypes, names);
-        slot.put(key, resolved != null ? resolved : MISSING_METHOD);
-        return resolved;
-    }
-
-    private static Method resolveMethodTyped(Class<?> clazz, Class<?>[] paramTypes, String... names) {
-        Class<?> curr = clazz;
-        while (curr != null && curr != Object.class) {
-            for (String name : names) {
-                try {
-                    Method m = curr.getDeclaredMethod(name, paramTypes);
-                    m.setAccessible(true);
-                    return m;
-                } catch (Throwable ignored) {
-                }
-            }
-            curr = curr.getSuperclass();
-        }
-        return null;
-    }
-
-    public static Field findField(Class<?> clazz, String... names) {
-        if (clazz == null || names == null || names.length == 0) {
+        int arity = method.type().parameterCount();
+        List<Object> invocationArgs = new ArrayList<>(args.length + 1);
+        if (target != null && arity == args.length + 1) {
+            invocationArgs.add(target);
+        } else if (arity != args.length) {
             return null;
         }
-        Map<String, Field> slot = FIELD_CACHE.computeIfAbsent(clazz, c -> new ConcurrentHashMap<>());
-        String key = cacheKey(names);
-        if (slot.containsKey(key)) {
-            Field cached = slot.get(key);
-            return cached == MISSING_FIELD ? null : cached;
-        }
-        Field resolved = resolveField(clazz, names);
-        slot.put(key, resolved != null ? resolved : MISSING_FIELD);
-        return resolved;
-    }
-
-    public static Float invokeFloat(Method method, Object target) {
-        if (method == null || target == null) {
-            return null;
+        for (Object arg : args) {
+            invocationArgs.add(arg);
         }
         try {
-            Object res = method.invoke(target);
-            if (res instanceof Number num) {
-                return num.floatValue();
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    public static Long invokeLong(Method method, Object target) {
-        if (method == null || target == null) {
+            return method.invokeWithArguments(invocationArgs);
+        } catch (Throwable failure) {
+            CompatRegistry.reportAdapterFailure(failure);
             return null;
-        }
-        try {
-            Object res = method.invoke(target);
-            if (res instanceof Number num) {
-                return num.longValue();
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    public static Integer invokeInt(Method method, Object target) {
-        if (method == null || target == null) {
-            return null;
-        }
-        try {
-            Object res = method.invoke(target);
-            if (res instanceof Number num) {
-                return num.intValue();
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    public static Object invokeSafe(Method method, Object target, Object... args) {
-        if (method == null || target == null) {
-            return null;
-        }
-        try {
-            return method.invoke(target, args);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    public static Float getFloatField(Object target, String... names) {
-        return getNumber(target, Float.class, names);
-    }
-
-
-    public static Long getLongField(Object target, String... names) {
-        return getNumber(target, Long.class, names);
-    }
-
-    public static Integer getIntField(Object target, String... names) {
-        return getNumber(target, Integer.class, names);
-    }
-
-    public static boolean getBooleanField(Object target, boolean fallback, String... names) {
-        if (target == null) {
-            return fallback;
-        }
-        Field f = findField(target.getClass(), names);
-        if (f == null) {
-            return fallback;
-        }
-        try {
-            return f.getBoolean(target);
-        } catch (Throwable ignored) {
-            return fallback;
         }
     }
 
@@ -178,86 +98,117 @@ public final class Reflect {
         if (target == null) {
             return null;
         }
-        Field f = findField(target.getClass(), names);
-        if (f == null) {
+        return readField(findFieldHandle(target.getClass(), names), target);
+    }
+
+    public static Object readField(VarHandle field, Object target) {
+        if (field == null) {
             return null;
         }
         try {
-            return f.get(target);
-        } catch (Throwable ignored) {
+            if (field.coordinateTypes().isEmpty()) {
+                return field.get();
+            }
+            return target != null ? field.get(target) : null;
+        } catch (Throwable failure) {
+            CompatRegistry.reportAdapterFailure(failure);
             return null;
         }
     }
 
-    private static <N extends Number> N getNumber(Object target, Class<N> type, String... names) {
-        if (target == null) {
+    public static Float getFloatField(Object target, String... names) {
+        return getNumberField(target, Float.class, names);
+    }
+
+    public static Long getLongField(Object target, String... names) {
+        return getNumberField(target, Long.class, names);
+    }
+
+    public static Integer getIntField(Object target, String... names) {
+        return getNumberField(target, Integer.class, names);
+    }
+
+    public static boolean getBooleanField(Object target, boolean fallback, String... names) {
+        Object value = getField(target, names);
+        return value instanceof Boolean bool ? bool : fallback;
+    }
+
+    private static <N extends Number> N getNumberField(Object target, Class<N> type, String... names) {
+        Object value = getField(target, names);
+        if (!(value instanceof Number number)) {
             return null;
         }
-        Field f = findField(target.getClass(), names);
-        if (f == null) {
-            return null;
+        if (type == Float.class) {
+            return type.cast(number.floatValue());
         }
-        try {
-            Object res = f.get(target);
-            if (type == Float.class && res instanceof Number num) {
-                return type.cast(num.floatValue());
-            }
-            if (type == Long.class && res instanceof Number num) {
-                return type.cast(num.longValue());
-            }
-            if (type == Integer.class && res instanceof Number num) {
-                return type.cast(num.intValue());
-            }
-        } catch (Throwable ignored) {
+        if (type == Long.class) {
+            return type.cast(number.longValue());
+        }
+        if (type == Integer.class) {
+            return type.cast(number.intValue());
         }
         return null;
     }
 
-    private static Method resolveMethod(Class<?> clazz, String... names) {
-        Class<?> curr = clazz;
-        while (curr != null && curr != Object.class) {
+    private static MethodHandle resolveMethod(Class<?> clazz, Class<?>[] parameterTypes, String... names) {
+        for (Class<?> current = clazz; current != null && current != Object.class; current = current.getSuperclass()) {
             for (String name : names) {
                 try {
-                    Method m = curr.getDeclaredMethod(name);
-                    m.setAccessible(true);
-                    return m;
+                    Method method = current.getDeclaredMethod(name, parameterTypes);
+                    return MethodHandles.privateLookupIn(current, MethodHandles.lookup()).unreflect(method);
                 } catch (Throwable ignored) {
                 }
             }
-            curr = curr.getSuperclass();
         }
         return null;
     }
 
-    private static Field resolveField(Class<?> clazz, String... names) {
-        Class<?> curr = clazz;
-        while (curr != null && curr != Object.class) {
+    private static MethodHandle resolveMatchingMethod(Class<?> clazz, int parameterCount, int parameterIndex,
+            Class<?> parameterType, String... names) {
+        for (Class<?> current = clazz; current != null && current != Object.class; current = current.getSuperclass()) {
+            for (String name : names) {
+                for (Method method : current.getDeclaredMethods()) {
+                    Class<?>[] parameters = method.getParameterTypes();
+                    if (!method.getName().equals(name) || parameters.length != parameterCount
+                            || parameters[parameterIndex] != parameterType) {
+                        continue;
+                    }
+                    try {
+                        return MethodHandles.privateLookupIn(current, MethodHandles.lookup()).unreflect(method);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static VarHandle resolveField(Class<?> clazz, String... names) {
+        for (Class<?> current = clazz; current != null && current != Object.class; current = current.getSuperclass()) {
             for (String name : names) {
                 try {
-                    Field f = curr.getDeclaredField(name);
-                    f.setAccessible(true);
-                    return f;
+                    Field field = current.getDeclaredField(name);
+                    MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(current, MethodHandles.lookup());
+                    if (Modifier.isStatic(field.getModifiers())) {
+                        return lookup.findStaticVarHandle(current, name, field.getType());
+                    }
+                    return lookup.findVarHandle(current, name, field.getType());
                 } catch (Throwable ignored) {
                 }
             }
-            curr = curr.getSuperclass();
         }
         return null;
+    }
+
+    private static String methodKey(Class<?>[] parameterTypes, String... names) {
+        StringBuilder key = new StringBuilder("typed:");
+        for (Class<?> parameterType : parameterTypes) {
+            key.append(parameterType != null ? parameterType.getName() : "null").append('\u0001');
+        }
+        return key.append('\u0000').append(cacheKey(names)).toString();
     }
 
     private static String cacheKey(String... names) {
         return String.join("\u0000", names);
-    }
-
-    private static String typedCacheKey(Class<?>[] paramTypes, String... names) {
-        StringBuilder sb = new StringBuilder();
-        if (paramTypes != null) {
-            for (Class<?> p : paramTypes) {
-                sb.append(p != null ? p.getName() : "null").append('\u0001');
-            }
-        }
-        sb.append('\u0000');
-        sb.append(String.join("\u0000", names));
-        return sb.toString();
     }
 }

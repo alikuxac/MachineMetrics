@@ -10,7 +10,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
-import java.lang.reflect.Method;
+import java.lang.invoke.MethodHandle;
 import java.util.Optional;
 
 public class DrawerStorageAdapter {
@@ -67,6 +67,10 @@ public class DrawerStorageAdapter {
     }
 
     public static Optional<DrawerMetricData> inspectDrawer(Level level, BlockPos pos, net.minecraft.core.Direction hitFace) {
+        return CompatRegistry.runAdapter("storage.drawers", () -> inspectDrawerInternal(level, pos, hitFace), Optional.empty());
+    }
+
+    private static Optional<DrawerMetricData> inspectDrawerInternal(Level level, BlockPos pos, net.minecraft.core.Direction hitFace) {
         if (level == null || pos == null) {
             return Optional.empty();
         }
@@ -131,7 +135,7 @@ public class DrawerStorageAdapter {
                 int mult = multObj != null ? multObj : 1;
 
                 Object storageHandler = null;
-                Method storageMethod = Reflect.findMethod(be.getClass(), STORAGE_METHODS);
+                MethodHandle storageMethod = Reflect.findMethodHandle(be.getClass(), STORAGE_METHODS);
                 if (storageMethod != null) {
                     storageHandler = Reflect.invokeSafe(storageMethod, be);
                 }
@@ -177,12 +181,12 @@ public class DrawerStorageAdapter {
         }
 
         private static int slotCount(Object handler) {
-            Integer slots = Reflect.invokeInt(Reflect.findMethod(handler.getClass(), SLOT_COUNT_METHODS), handler);
+            Integer slots = Reflect.invokeInt(Reflect.findMethodHandle(handler.getClass(), SLOT_COUNT_METHODS), handler);
             return slots != null ? slots : 0;
         }
 
         private static long slotCountStored(Object handler, int slot) {
-            Object stack = Reflect.invokeSafe(Reflect.findMethodTyped(handler.getClass(), new Class<?>[] { int.class }, "getStackInSlot"), handler, slot);
+            Object stack = Reflect.invokeSafe(Reflect.findMethodHandleTyped(handler.getClass(), new Class<?>[] { int.class }, "getStackInSlot"), handler, slot);
             if (stack instanceof ItemStack itemStack) {
                 return itemStack.isEmpty() ? 0L : itemStack.getCount();
             }
@@ -190,7 +194,7 @@ public class DrawerStorageAdapter {
         }
 
         private static long slotLimit(Object handler, int slot) {
-            Method m = Reflect.findMethodTyped(handler.getClass(), new Class<?>[] { int.class }, "getSlotLimit", "getSlotCapacity");
+            MethodHandle m = Reflect.findMethodHandleTyped(handler.getClass(), new Class<?>[] { int.class }, "getSlotLimit", "getSlotCapacity");
             Object res = Reflect.invokeSafe(m, handler, slot);
             if (res instanceof Number num) {
                 return num.longValue();
@@ -201,7 +205,7 @@ public class DrawerStorageAdapter {
         private static boolean determineCompacting(Object storageHandler, int slots) {
             try {
                 Object compacting = Reflect.invokeSafe(
-                        Reflect.findMethod(storageHandler.getClass(), "isCompacting", "isCompactingDrawer", "getCompacting"),
+                        Reflect.findMethodHandle(storageHandler.getClass(), "isCompacting", "isCompactingDrawer", "getCompacting"),
                         storageHandler);
                 if (compacting instanceof Boolean b) {
                     return b;
@@ -227,18 +231,18 @@ public class DrawerStorageAdapter {
 
         private static Optional<DrawerMetricData> inspect(BlockEntity be) {
             try {
-                Object drawerGroup = Reflect.invokeSafe(Reflect.findMethod(be.getClass(), GROUP_METHODS), be);
+                Object drawerGroup = Reflect.invokeSafe(Reflect.findMethodHandle(be.getClass(), GROUP_METHODS), be);
                 if (drawerGroup == null) {
                     return Optional.empty();
                 }
 
-                Integer countObj = Reflect.invokeInt(Reflect.findMethod(drawerGroup.getClass(), DRAWER_COUNT_METHODS), drawerGroup);
+                Integer countObj = Reflect.invokeInt(Reflect.findMethodHandle(drawerGroup.getClass(), DRAWER_COUNT_METHODS), drawerGroup);
                 int drawerCount = countObj != null ? countObj : 0;
                 if (drawerCount <= 0) {
                     return Optional.empty();
                 }
 
-                Method getDrawerMethod = Reflect.findMethodTyped(drawerGroup.getClass(), new Class<?>[] { int.class }, "getDrawer");
+                MethodHandle getDrawerMethod = Reflect.findMethodHandleTyped(drawerGroup.getClass(), new Class<?>[] { int.class }, "getDrawer");
                 if (getDrawerMethod == null) {
                     return Optional.empty();
                 }
@@ -265,7 +269,7 @@ public class DrawerStorageAdapter {
                             continue;
                         }
 
-                        Object enabled = Reflect.invokeSafe(Reflect.findMethod(drawer.getClass(), "isEnabled"), drawer);
+                    Object enabled = Reflect.invokeSafe(Reflect.findMethodHandle(drawer.getClass(), "isEnabled"), drawer);
                         if (enabled instanceof Boolean b && !b) {
                             continue;
                         }
@@ -294,7 +298,7 @@ public class DrawerStorageAdapter {
         private static boolean determineCompacting(Object drawerGroup, int drawerCount) {
             try {
                 Object compacting = Reflect.invokeSafe(
-                        Reflect.findMethod(drawerGroup.getClass(), "isCompacting", "isCompactingDrawer"),
+                        Reflect.findMethodHandle(drawerGroup.getClass(), "isCompacting", "isCompactingDrawer"),
                         drawerGroup);
                 if (compacting instanceof Boolean b) {
                     return b;
@@ -306,17 +310,17 @@ public class DrawerStorageAdapter {
 
         private static long drawerStoredCount(Object drawer) {
             Long stored = Reflect.invokeLong(
-                    Reflect.findMethod(drawer.getClass(), "getStoredItemCount", "getStoredCount"), drawer);
+                    Reflect.findMethodHandle(drawer.getClass(), "getStoredItemCount", "getStoredCount"), drawer);
             return stored != null ? stored : 0L;
         }
 
         private static long drawerMaxCapacity(Object drawer) {
             Long cap = Reflect.invokeLong(
-                    Reflect.findMethod(drawer.getClass(), "getMaxCapacity", "getMaxItemCount"), drawer);
+                    Reflect.findMethodHandle(drawer.getClass(), "getMaxCapacity", "getMaxItemCount"), drawer);
             if (cap != null) {
                 return cap;
             }
-            Method m = Reflect.findMethodTyped(drawer.getClass(), new Class<?>[] { ItemStack.class }, "getMaxCapacity");
+            MethodHandle m = Reflect.findMethodHandleTyped(drawer.getClass(), new Class<?>[] { ItemStack.class }, "getMaxCapacity");
             Object res = Reflect.invokeSafe(m, drawer, ItemStack.EMPTY);
             if (res instanceof Number num) {
                 return num.longValue();
@@ -328,7 +332,7 @@ public class DrawerStorageAdapter {
             if (cap >= INFINITE_THRESHOLD || cap == Integer.MAX_VALUE) {
                 return true;
             }
-            Object unlimited = Reflect.invokeSafe(Reflect.findMethod(drawer.getClass(), "isUnlimited"), drawer);
+            Object unlimited = Reflect.invokeSafe(Reflect.findMethodHandle(drawer.getClass(), "isUnlimited"), drawer);
             return unlimited instanceof Boolean b && b;
         }
     }
