@@ -535,18 +535,12 @@ public class TelemetryHudRenderer {
                     float stress = data.kineticStress();
                     float cap = data.kineticCapacity();
                     String suUnit = Component.translatable("machinemetrics.metrics.unit.su").getString();
-                    String stressStr;
-                    if (cap > 0.001f) {
+                    String stressStr = String.format(": %s / %s %s",
+                            MetricResolver.formatCompactNumber(stress),
+                            MetricResolver.formatCompactNumber(cap), suUnit);
+                    if (cap > 0f) {
                         float pct = (stress / cap) * 100f;
-                        stressStr = String.format(": %s / %s %s (%.0f%%)",
-                                MetricResolver.formatCompactNumber(stress),
-                                MetricResolver.formatCompactNumber(cap),
-                                suUnit,
-                                pct);
-                    } else if (stress > 0.001f) {
-                        stressStr = String.format(": %s %s", MetricResolver.formatCompactNumber(stress), suUnit);
-                    } else {
-                        stressStr = String.format(": 0 %s", suUnit);
+                        stressStr += String.format(" (%.0f%%)", pct);
                     }
                     Component networkComp = Component.translatable("machinemetrics.metrics.network").append(Component.literal(stressStr));
                     int stressColor = data.bottleneckState() == TelemetryData.BottleneckState.OVERLOADED ?
@@ -555,7 +549,7 @@ public class TelemetryHudRenderer {
                 }
 
                 boolean showHeadroom = ClientConfig.SHOW_HEADROOM == null || ClientConfig.SHOW_HEADROOM.get();
-                if (showHeadroom && data.kineticCapacity() > 0.001f) {
+                if (showHeadroom) {
                     float headroom = Math.max(0f, data.kineticCapacity() - data.kineticStress());
                     String suUnit = Component.translatable("machinemetrics.metrics.unit.su").getString();
                     Component headroomComp = Component.translatable("machinemetrics.metrics.headroom")

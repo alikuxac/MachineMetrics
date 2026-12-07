@@ -3,8 +3,8 @@ package com.alikuxac.machinemetrics.compat.create;
 import com.alikuxac.machinemetrics.compat.Reflect;
 import com.alikuxac.machinemetrics.compat.CompatRegistry;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.VarHandle;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
@@ -52,9 +52,8 @@ public class CreateKineticInspector {
     private static MethodHandle calculateAddedStressCapacityMethod = null;
     private static MethodHandle calculateStressAppliedMethod = null;
     private static MethodHandle isOverStressedMethod = null;
-    private static MethodHandle getOrCreateNetworkMethod = null;
-    private static MethodHandle getNetworkCapacityMethod = null;
-    private static MethodHandle calculateNetworkStressMethod = null;
+    private static VarHandle networkCapacityField = null;
+    private static VarHandle networkStressField = null;
     private static MethodHandle getRotationSpeedModifierMethod = null;
 
     public static boolean isCreateLoaded() {
@@ -69,13 +68,8 @@ public class CreateKineticInspector {
                 calculateStressAppliedMethod = Reflect.findMethodHandle(kineticBlockEntityClass,
                         "calculateStressApplied", "getConsumptiveStress", "getStress");
                 isOverStressedMethod = Reflect.findMethodHandle(kineticBlockEntityClass, "isOverStressed", "isOverstressed");
-                getOrCreateNetworkMethod = Reflect.findMethodHandle(kineticBlockEntityClass, "getOrCreateNetwork", "getNetwork");
-
-                try {
-                    Class<?> networkClass = Class.forName("com.simibubi.create.content.kinetics.base.KineticNetwork");
-                    getNetworkCapacityMethod = Reflect.findMethodHandle(networkClass, "getCapacity", "calculateCapacity", "getActualCapacity");
-                    calculateNetworkStressMethod = Reflect.findMethodHandle(networkClass, "calculateStress", "getStress", "calculateStressApplied");
-                } catch (Throwable ignored) {}
+                networkCapacityField = Reflect.findFieldHandle(kineticBlockEntityClass, "capacity");
+                networkStressField = Reflect.findFieldHandle(kineticBlockEntityClass, "stress");
 
                 try {
                     getRotationSpeedModifierMethod = Reflect.findMethodHandleTyped(kineticBlockEntityClass,
@@ -91,16 +85,8 @@ public class CreateKineticInspector {
         return createLoadedCache;
     }
 
-    private static MethodHandle findMethod(Class<?> clazz, String... names) {
-        return Reflect.findMethodHandle(clazz, names);
-    }
-
     private static Float invokeFloat(MethodHandle method, Object target) {
         return Reflect.invokeFloat(method, target);
-    }
-
-    private static Float getFieldValue(Object target, String... names) {
-        return Reflect.getFloatField(target, names);
     }
 
     public static Optional<KineticData> inspectKinetic(Level level, BlockPos pos) {
@@ -141,36 +127,16 @@ public class CreateKineticInspector {
             float speed = Math.abs(effectiveSpeed);
             RotationDirection direction = RotationDirection.fromSpeed(effectiveSpeed);
 
-            float finalCapacity = 0f;
-            float finalStress = 0f;
-
-            if (getOrCreateNetworkMethod != null) {
-                Object network = Reflect.invokeSafe(getOrCreateNetworkMethod, be);
-                if (network != null) {
-                    Float netCap = invokeFloat(getNetworkCapacityMethod, network);
-                    if (netCap == null) netCap = invokeFloat(findMethod(network.getClass(), "getCapacity", "calculateCapacity", "getActualCapacity", "capacity"), network);
-                    if (netCap == null) netCap = getFieldValue(network, "actualCapacity", "capacity", "totalCapacity", "netCapacity");
-                    if (netCap != null && netCap > 0f) finalCapacity = netCap;
-
-                    Float netStr = invokeFloat(calculateNetworkStressMethod, network);
-                    if (netStr == null) netStr = invokeFloat(findMethod(network.getClass(), "calculateStress", "getStress", "calculateStressApplied", "stress"), network);
-                    if (netStr == null) netStr = getFieldValue(network, "actualStress", "stress", "totalStress", "netStress");
-                    if (netStr != null && netStr >= 0f) finalStress = netStr;
-                }
-            }
+            Object netCapacity = Reflect.readField(networkCapacityField, be);
+            Object netStress = Reflect.readField(networkStressField, be);
+            float finalCapacity = netCapacity instanceof Number n ? n.floatValue() : 0f;
+            float finalStress = netStress instanceof Number n ? n.floatValue() : 0f;
 
             Float blockAddedCapObj = invokeFloat(calculateAddedStressCapacityMethod, be);
             float blockAddedCap = blockAddedCapObj != null ? Math.abs(blockAddedCapObj) : 0f;
 
             Float blockAppliedStressObj = invokeFloat(calculateStressAppliedMethod, be);
             float blockAppliedStress = blockAppliedStressObj != null ? Math.abs(blockAppliedStressObj) : 0f;
-
-            if (finalCapacity <= 0f && blockAddedCap > 0f) {
-                finalCapacity = blockAddedCap * speed;
-            }
-            if (finalStress <= 0f && blockAppliedStress > 0f) {
-                finalStress = blockAppliedStress * speed;
-            }
 
             boolean isOverstressed = false;
             if (isOverStressedMethod != null) {
