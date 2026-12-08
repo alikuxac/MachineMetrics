@@ -145,5 +145,8 @@
   "machinemetrics.config.compact_mode": "Compact mode",
   "machinemetrics.config.show_machine_title": "Machine title",
   "machinemetrics.config.show_status_badge": "Status badge",
-  "machinemetrics.config.show_time_to_full": "Time to full"
+  "machinemetrics.config.show_time_to_full": "Time to full",
+  "machinemetrics.metrics.net_change": "Net change",
+  "machinemetrics.config.smart_infohud_offset": "Smart InfoHUD offset",
+  "machinemetrics.hud.sample_machine": "Sample Generator"
 }

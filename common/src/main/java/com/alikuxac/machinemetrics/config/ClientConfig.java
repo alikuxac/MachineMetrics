@@ -23,6 +23,7 @@ public class ClientConfig {
     public static final Config.Value<Integer> HUD_X_OFFSET;
     public static final Config.Value<Integer> HUD_Y_OFFSET;
     public static final Config.Value<Double> HUD_SCALE;
+    public static final Config.Value<Boolean> SMART_INFOHUD_OFFSET;
     public static final Config.Value<Integer> BACKGROUND_OPACITY;
 
     // HUD Colors
@@ -124,6 +125,10 @@ public class ClientConfig {
         HUD_SCALE = builder
                 .comment("HUD scale multiplier (0.5 to 3.0)")
                 .defineInRange("hudScale", 1.0, 0.5, 3.0);
+
+        SMART_INFOHUD_OFFSET = builder
+                .comment("Move the HUD below or beside active Jade, WTHIT, or The One Probe overlays")
+                .define("smart_infohud_offset", true);
 
         BACKGROUND_OPACITY = builder
                 .comment("HUD background opacity (0 to 255)")

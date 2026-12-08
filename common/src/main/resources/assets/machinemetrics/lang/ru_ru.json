@@ -145,5 +145,8 @@
   "machinemetrics.config.compact_mode": "Компактный режим",
   "machinemetrics.config.show_machine_title": "Название машины",
   "machinemetrics.config.show_status_badge": "Значок состояния",
-  "machinemetrics.config.show_time_to_full": "Время до заполнения"
+  "machinemetrics.config.show_time_to_full": "Время до заполнения",
+  "machinemetrics.metrics.net_change": "Чистое изменение",
+  "machinemetrics.config.smart_infohud_offset": "Умное смещение InfoHUD",
+  "machinemetrics.hud.sample_machine": "Пример генератора"
 }

@@ -58,7 +58,8 @@ public record SyncTelemetryPayload(
         byte targetedState,
         float targetedThroughput,
         RedstoneData redstoneData,
-        RecipeData recipeData
+        RecipeData recipeData,
+        TelemetryData.ResourceSnapshot resourceSnapshot
 ) implements CustomPacketPayload {
     public static final Type<SyncTelemetryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("machinemetrics", "sync_telemetry"));
 
@@ -119,7 +120,11 @@ public record SyncTelemetryPayload(
                 stateByte,
                 data.targetedThroughput(),
                 data.redstoneData(),
-                data.recipeData()
+                data.recipeData(),
+                data.resourceSnapshot() == null ? null : new TelemetryData.ResourceSnapshot(
+                        (serverDisabledMask & TelemetryData.MASK_ITEMS) == 0 ? data.resourceSnapshot().items() : -1L,
+                        (serverDisabledMask & TelemetryData.MASK_ENERGY) == 0 ? data.resourceSnapshot().energy() : -1L,
+                        data.resourceSnapshot().face())
         );
     }
 
@@ -177,7 +182,8 @@ public record SyncTelemetryPayload(
                 tState,
                 targetedThroughput,
                 redstoneData,
-                recipeData
+                recipeData,
+                resourceSnapshot
         );
     }
 
@@ -195,12 +201,13 @@ public record SyncTelemetryPayload(
     public static final int PRESENT_TARGETED_FACE  = 1 << 9;
     public static final int PRESENT_REDSTONE       = 1 << 10;
     public static final int PRESENT_RECIPE         = 1 << 11;
+    public static final int PRESENT_SNAPSHOT       = 1 << 12;
 
     public static final int MAX_NAME_LENGTH = 64;
 
     private static final int KNOWN_FLAGS = PRESENT_ITEMS | PRESENT_FLUIDS | PRESENT_ENERGY | PRESENT_KINETIC
             | PRESENT_CHEMICALS | PRESENT_AE2 | PRESENT_SIDES | PRESENT_DISABLED | PRESENT_STORAGE | PRESENT_TARGETED_FACE
-            | PRESENT_REDSTONE | PRESENT_RECIPE;
+            | PRESENT_REDSTONE | PRESENT_RECIPE | PRESENT_SNAPSHOT;
 
     private static boolean hasActiveSides(float[] sides) {
         if (sides == null) return false;
@@ -246,6 +253,7 @@ public record SyncTelemetryPayload(
             flags |= PRESENT_REDSTONE;
         }
         if (payload.recipeData != null) flags |= PRESENT_RECIPE;
+        if (payload.resourceSnapshot != null) flags |= PRESENT_SNAPSHOT;
 
         buf.writeBlockPos(payload.targetPos);
         buf.writeByte(payload.machineState);
@@ -338,6 +346,11 @@ public record SyncTelemetryPayload(
             buf.writeVarInt(payload.recipeData.maxProgress());
             buf.writeBoolean(payload.recipeData.active());
             buf.writeByte(payload.recipeData.stallReason().ordinal());
+        }
+        if ((flags & PRESENT_SNAPSHOT) != 0) {
+            buf.writeVarLong(payload.resourceSnapshot.items());
+            buf.writeVarLong(payload.resourceSnapshot.energy());
+            buf.writeByte(payload.resourceSnapshot.face() != null ? payload.resourceSnapshot.face().get3DDataValue() : -1);
         }
     }
 
@@ -472,6 +485,14 @@ public record SyncTelemetryPayload(
                     reason < reasons.length ? reasons[reason] : RecipeData.StallReason.NONE);
         }
 
+        TelemetryData.ResourceSnapshot resourceSnapshot = null;
+        if ((flags & PRESENT_SNAPSHOT) != 0) {
+            long items = buf.readVarLong();
+            long energy = buf.readVarLong();
+            int face = buf.readByte();
+            resourceSnapshot = new TelemetryData.ResourceSnapshot(items, energy,
+                    face >= 0 && face < 6 ? Direction.from3DDataValue(face) : null);
+        }
         return new SyncTelemetryPayload(
                 targetPos,
                 itemThroughput,
@@ -517,7 +538,8 @@ public record SyncTelemetryPayload(
                 targetedState,
                 targetedThroughput,
                 redstoneData,
-                recipeData
+                recipeData,
+                resourceSnapshot
         );
     }
 

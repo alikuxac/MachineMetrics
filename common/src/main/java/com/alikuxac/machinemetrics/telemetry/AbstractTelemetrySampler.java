@@ -776,7 +776,8 @@ public abstract class AbstractTelemetrySampler {
                 hasAe2Network, aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount, aeStoredPower, aeMaxPower, aeStabilityState, aeIsCreative, aeUsedChannels, aeMaxChannels,
                 storageCurrent, storageMax, primaryNetRate, logisticsFlags,
                 targetedDiag.face(), targetedDiag.io(), targetedDiag.state(), targetedDiag.throughput(),
-                rsData, recipeData
+                rsData, recipeData,
+                new TelemetryData.ResourceSnapshot(allowItems ? currentItems : -1L, allowEnergy ? currentEnergy : -1L, hitFace)
         );
     }
 

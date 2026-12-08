@@ -25,6 +25,7 @@ public class MachineMetricsConfigScreen extends Screen {
                 new ToggleSetting("machinemetrics.config.show_status_badge", ClientConfig.SHOW_STATUS_BADGE),
                 new ToggleSetting("machinemetrics.config.compact_mode", ClientConfig.COMPACT_MODE),
                 new ToggleSetting("machinemetrics.hud.compact_numbers", ClientConfig.COMPACT_NUMBERS, true),
+                new ToggleSetting("machinemetrics.config.smart_infohud_offset", ClientConfig.SMART_INFOHUD_OFFSET),
                 new ToggleSetting("machinemetrics.metrics.items", ClientConfig.SHOW_ITEMS_THROUGHPUT),
                 new ToggleSetting("machinemetrics.metrics.fluids", ClientConfig.SHOW_FLUIDS_THROUGHPUT),
                 new ToggleSetting("machinemetrics.metrics.chemicals", ClientConfig.SHOW_CHEMICALS_THROUGHPUT),

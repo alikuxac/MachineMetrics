@@ -53,12 +53,20 @@ public class TelemetryHudRenderer {
     private static String cachedPinnedMachineName = null;
 
     private static final long LOCAL_SAMPLE_INTERVAL_MS = 100L;
-    private static long lastLocalSampleMs = 0L;
-    private static BlockPos lastLocalSamplePos = null;
-    private static Direction lastLocalSampleFace = null;
-    private static TelemetryData lastLocalSampleData = null;
-    private record LocalPinnedSample(TelemetryData data, long timeMs) {}
-    private static final java.util.Map<BlockPos, LocalPinnedSample> PINNED_LOCAL_SAMPLES = new java.util.HashMap<>();
+    private record LocalSampleKey(BlockPos pos, Direction face) {}
+    private record LocalSample(TelemetryData data, long timeMs) {}
+    private static final java.util.Map<LocalSampleKey, LocalSample> LOCAL_SAMPLES = new java.util.HashMap<>();
+
+    private static TelemetryData sampleLocal(ClientSampler sampler, BlockPos pos, Direction face, long now) {
+        LOCAL_SAMPLES.keySet().removeIf(key -> !key.pos().equals(currentHoverPos) && !PinnedTargetManager.isPinned(key.pos()));
+        LocalSampleKey key = new LocalSampleKey(pos.immutable(), face);
+        LocalSample local = LOCAL_SAMPLES.get(key);
+        if (local == null || now - local.timeMs() >= LOCAL_SAMPLE_INTERVAL_MS) {
+            local = new LocalSample(sampler.sample(pos, face), now);
+            LOCAL_SAMPLES.put(key, local);
+        }
+        return local.data();
+    }
 
     private static int computeConfigSignature() {
         return java.util.Objects.hash(
@@ -114,7 +122,8 @@ public class TelemetryHudRenderer {
     private static List<HudLine> getCachedLines(String machineName, TelemetryData data, MetricResolver.EtaResult eta,
                                                 BlockPos pos, Direction face) {
         long recipeEta = ClientTelemetryCache.getRecipeEta(pos, data);
-        int dataSig = java.util.Objects.hash(computeDataSignature(data), recipeEta);
+        var rates = ClientTelemetryCache.getLiveRates(pos, data);
+        int dataSig = java.util.Objects.hash(computeDataSignature(data), recipeEta, rates);
         int configSig = computeConfigSignature();
         if (cachedLines != null
                 && pos != null && pos.equals(cachedLinesPos)
@@ -123,7 +132,7 @@ public class TelemetryHudRenderer {
                 && configSig == cachedLinesConfigSig) {
             return cachedLines;
         }
-        List<HudLine> lines = buildHudLines(machineName, data, eta, recipeEta);
+        List<HudLine> lines = buildHudLines(machineName, data, eta, recipeEta, rates);
         cachedLines = lines;
         cachedLinesPos = pos;
         cachedLinesFace = face;
@@ -141,7 +150,7 @@ public class TelemetryHudRenderer {
         cachedPinnedLinesPos = null;
         cachedPinnedLinesFace = null;
         cachedPinnedMachineName = null;
-        PINNED_LOCAL_SAMPLES.clear();
+        LOCAL_SAMPLES.clear();
     }
 
     private static List<HudLine> withCustomMetrics(List<HudLine> lines, BlockPos pos, Direction face) {
@@ -174,7 +183,8 @@ public class TelemetryHudRenderer {
     private static List<HudLine> getCachedPinnedLines(String machineName, TelemetryData data, MetricResolver.EtaResult eta,
                                                       BlockPos pos, Direction face) {
         long recipeEta = ClientTelemetryCache.getRecipeEta(pos, data);
-        int dataSig = java.util.Objects.hash(computeDataSignature(data), recipeEta);
+        var rates = ClientTelemetryCache.getLiveRates(pos, data);
+        int dataSig = java.util.Objects.hash(computeDataSignature(data), recipeEta, rates);
         int configSig = computeConfigSignature();
         if (cachedPinnedLines != null
                 && pos != null && pos.equals(cachedPinnedLinesPos)
@@ -183,7 +193,7 @@ public class TelemetryHudRenderer {
                 && configSig == cachedPinnedLinesConfigSig) {
             return cachedPinnedLines;
         }
-        List<HudLine> rawLines = buildHudLines(machineName, data, eta, recipeEta);
+        List<HudLine> rawLines = buildHudLines(machineName, data, eta, recipeEta, rates);
         List<HudLine> pinnedLines = attachPinnedBadge(rawLines);
         cachedPinnedLines = pinnedLines;
         cachedPinnedLinesPos = pos;
@@ -212,6 +222,7 @@ public class TelemetryHudRenderer {
         }
 
         Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof HudPositionScreen) return;
         if (mc.player == null || mc.level == null || mc.getConnection() == null) {
             return;
         }
@@ -278,8 +289,8 @@ public class TelemetryHudRenderer {
 
         if (targetPos != null && isPinned && PinnedTargetManager.getTargets().size() == 1 && targetPos.equals(pinnedPos)) {
             TelemetryData data = ClientTelemetryCache.get(targetPos);
-            if (data.isEmpty() || (data.targetedFace() != null && data.targetedFace() != hitFace)) {
-                data = sampler.sample(targetPos, hitFace);
+            if (data.isEmpty() || (data.sampledFace() != null && data.sampledFace() != hitFace)) {
+                data = sampleLocal(sampler, targetPos, hitFace, now);
             }
             List<HudLine> lines = new ArrayList<>();
             if (data != null && !data.isEmpty()) {
@@ -297,17 +308,8 @@ public class TelemetryHudRenderer {
         int[] hoverBox = null;
         if (targetPos != null) {
             TelemetryData data = ClientTelemetryCache.get(targetPos);
-            if (data.isEmpty() || (data.targetedFace() != null && data.targetedFace() != hitFace)) {
-                boolean sameTarget = targetPos.equals(lastLocalSamplePos) && hitFace == lastLocalSampleFace;
-                if (sameTarget && lastLocalSampleData != null && (now - lastLocalSampleMs) < LOCAL_SAMPLE_INTERVAL_MS) {
-                    data = lastLocalSampleData;
-                } else {
-                    data = sampler.sample(targetPos, hitFace);
-                    lastLocalSampleMs = now;
-                    lastLocalSamplePos = targetPos;
-                    lastLocalSampleFace = hitFace;
-                    lastLocalSampleData = data;
-                }
+            if (data.isEmpty() || (data.sampledFace() != null && data.sampledFace() != hitFace)) {
+                data = sampleLocal(sampler, targetPos, hitFace, now);
             }
 
             List<HudLine> lines = new ArrayList<>();
@@ -329,8 +331,8 @@ public class TelemetryHudRenderer {
                 pinnedLines = buildWatchlistLines(mc, sampler, now);
             } else {
                 TelemetryData pinnedData = ClientTelemetryCache.get(pinnedPos);
-                if (pinnedData.isEmpty()) {
-                    pinnedData = sampler.sample(pinnedPos, pinnedFace);
+                if (pinnedData.isEmpty() || (pinnedData.sampledFace() != null && pinnedData.sampledFace() != pinnedFace)) {
+                    pinnedData = sampleLocal(sampler, pinnedPos, pinnedFace, now);
                 }
                 pinnedLines = new ArrayList<>();
                 if (pinnedData != null && !pinnedData.isEmpty()) {
@@ -350,7 +352,8 @@ public class TelemetryHudRenderer {
                     int pinnedY;
                     if (anchor == ClientConfig.HudAnchor.BOTTOM_LEFT || anchor == ClientConfig.HudAnchor.BOTTOM_RIGHT) {
                         Font font = mc.font;
-                        int pBoxHeight = (pinnedLines.size() * (font.lineHeight + 3)) + 10;
+                        float scale = ClientConfig.HUD_SCALE != null ? ClientConfig.HUD_SCALE.get().floatValue() : 1.0f;
+                        int pBoxHeight = Math.round(((pinnedLines.size() * (font.lineHeight + 3)) + 10) * scale);
                         pinnedY = hoverBox[1] - pBoxHeight - 6;
                     } else {
                         pinnedY = hoverBox[1] + hoverBox[3] + 6;
@@ -367,17 +370,11 @@ public class TelemetryHudRenderer {
         List<HudLine> lines = new ArrayList<>();
         lines.add(new HudLine(Component.translatable("machinemetrics.pin.watchlist"),
                 ClientConfig.parseHexColor(ClientConfig.COLOR_HEADER, 0x00FFCC)));
-        PINNED_LOCAL_SAMPLES.keySet().removeIf(pos -> !PinnedTargetManager.isPinned(pos));
         for (var target : PinnedTargetManager.getTargets()) {
             if (!KubeJsBridge.shouldInspect(mc.player, target.pos())) continue;
             TelemetryData data = ClientTelemetryCache.get(target.pos());
             if (data.isEmpty()) {
-                LocalPinnedSample local = PINNED_LOCAL_SAMPLES.get(target.pos());
-                if (local == null || now - local.timeMs() >= LOCAL_SAMPLE_INTERVAL_MS) {
-                    local = new LocalPinnedSample(sampler.sample(target.pos(), target.face()), now);
-                    PINNED_LOCAL_SAMPLES.put(target.pos(), local);
-                }
-                data = local.data();
+                data = sampleLocal(sampler, target.pos(), target.face(), now);
             }
             boolean missing = data == null || data.isEmpty();
             var state = missing ? null : data.bottleneckState();
@@ -412,6 +409,37 @@ public class TelemetryHudRenderer {
     }
 
     public static List<HudLine> buildHudLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta, long recipeEta) {
+        return buildHudLines(machineName, data, cachedEta, recipeEta, ClientTelemetryCache.LiveRates.EMPTY);
+    }
+
+    public static List<HudLine> buildHudLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta,
+                                             long recipeEta, ClientTelemetryCache.LiveRates rates) {
+        List<HudLine> lines = new ArrayList<>(buildMetricLines(machineName, data, cachedEta, recipeEta));
+        List<String> changes = new ArrayList<>();
+        if (rates.itemsPerSecond() != null && !data.isItemsDisabledByServer()
+                && (ClientConfig.SHOW_ITEMS_THROUGHPUT == null || ClientConfig.SHOW_ITEMS_THROUGHPUT.get())) {
+            changes.add(formatSignedRate(rates.itemsPerSecond(), "items/s"));
+        }
+        if (rates.fluidPerTick() != null && !data.isFluidsDisabledByServer()
+                && (ClientConfig.SHOW_FLUIDS_THROUGHPUT == null || ClientConfig.SHOW_FLUIDS_THROUGHPUT.get())) {
+            changes.add(formatSignedRate(rates.fluidPerTick(), "mB/t"));
+        }
+        if (rates.energyPerTick() != null && !data.isEnergyDisabledByServer()
+                && (ClientConfig.SHOW_ENERGY_FE == null || ClientConfig.SHOW_ENERGY_FE.get())) {
+            changes.add(formatSignedRate(rates.energyPerTick(), "FE/t"));
+        }
+        if (!changes.isEmpty()) {
+            lines.add(new HudLine(Component.translatable("machinemetrics.metrics.net_change")
+                    .append(": " + String.join(" | ", changes)), 0xDDDDDD));
+        }
+        return lines;
+    }
+
+    private static String formatSignedRate(float rate, String unit) {
+        return (rate > 0 ? "+" : "") + MetricResolver.formatCompactNumber(rate) + " " + unit;
+    }
+
+    private static List<HudLine> buildMetricLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta, long recipeEta) {
         List<HudLine> lines = new ArrayList<>();
 
         boolean isCompact = ClientConfig.COMPACT_MODE != null && ClientConfig.COMPACT_MODE.get();
@@ -1119,18 +1147,29 @@ public class TelemetryHudRenderer {
         int screenWidth = mc.getWindow().getGuiScaledWidth();
         int screenHeight = mc.getWindow().getGuiScaledHeight();
 
+        float scale = ClientConfig.HUD_SCALE != null ? ClientConfig.HUD_SCALE.get().floatValue() : 1.0f;
+
         int renderX;
         int renderY;
         if (forcedX >= 0 && forcedY >= 0) {
             renderX = forcedX;
             renderY = forcedY;
         } else {
-            int[] coords = calculateRenderCoordinates(boxWidth, boxHeight, screenWidth, screenHeight);
+            int[] coords = calculateRenderCoordinates(Math.round(boxWidth * scale), Math.round(boxHeight * scale), screenWidth, screenHeight);
             renderX = coords[0];
             renderY = coords[1];
         }
 
-        float scale = ClientConfig.HUD_SCALE != null ? ClientConfig.HUD_SCALE.get().floatValue() : 1.0f;
+        if (ClientConfig.SMART_INFOHUD_OFFSET != null && ClientConfig.SMART_INFOHUD_OFFSET.get()
+                && !(mc.screen instanceof HudPositionScreen)) {
+            ClientConfig.HudAnchor anchor = ClientConfig.HUD_ANCHOR != null ? ClientConfig.HUD_ANCHOR.get() : ClientConfig.HudAnchor.TOP_LEFT;
+            boolean dockAtTop = scale < 1.0f && !(forcedX >= 0 && forcedY >= 0)
+                    && (anchor == ClientConfig.HudAnchor.TOP_LEFT || anchor == ClientConfig.HudAnchor.TOP_RIGHT);
+            int[] adjusted = InfoHudDetector.applySmartOffset(renderX, renderY,
+                    Math.round(boxWidth * scale), Math.round(boxHeight * scale), screenWidth, screenHeight, dockAtTop);
+            renderX = adjusted[0];
+            renderY = adjusted[1];
+        }
 
         graphics.pose().pushPose();
         if (scale != 1.0f) {
@@ -1156,6 +1195,6 @@ public class TelemetryHudRenderer {
 
         graphics.pose().popPose();
 
-        return new int[]{renderX, renderY, boxWidth, boxHeight};
+        return new int[]{renderX, renderY, Math.round(boxWidth * scale), Math.round(boxHeight * scale)};
     }
 }

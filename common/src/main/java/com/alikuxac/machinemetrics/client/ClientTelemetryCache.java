@@ -47,6 +47,16 @@ public class ClientTelemetryCache {
     ) {}
 
     private static final Map<BlockPos, Entry> CACHE = new ConcurrentHashMap<>();
+    public record LiveRates(Float itemsPerSecond, Float fluidPerTick, Float energyPerTick) {
+        public static final LiveRates EMPTY = new LiveRates(null, null, null);
+
+        public boolean isEmpty() {
+            return itemsPerSecond == null && fluidPerTick == null && energyPerTick == null;
+        }
+    }
+    private record RateKey(BlockPos pos, Direction face, boolean synced) {}
+    private record RateSample(TelemetryData data, long timeMs, LiveRates rates) {}
+    private static final Map<RateKey, RateSample> RATE_CACHE = new ConcurrentHashMap<>();
     private record RecipeSample(RecipeData data, long timeMs, long etaSeconds, boolean synced) {}
     private static final Map<BlockPos, RecipeSample> RECIPE_CACHE = new ConcurrentHashMap<>();
     private static final long EXPIRE_MS = 2000L;
@@ -60,6 +70,7 @@ public class ClientTelemetryCache {
         }
         lastSweepMs = now;
         RECIPE_CACHE.entrySet().removeIf(entry -> now - entry.getValue().timeMs() > EXPIRE_MS);
+        RATE_CACHE.entrySet().removeIf(entry -> now - entry.getValue().timeMs() > EXPIRE_MS);
         CACHE.entrySet().removeIf(entry -> {
             if (PinnedTargetManager.isPinned(entry.getKey())) {
                 return false;
@@ -71,6 +82,7 @@ public class ClientTelemetryCache {
     public static void putSynced(BlockPos pos, TelemetryData data) {
         if (pos != null && data != null) {
             sweepIfDue();
+            updateLiveRates(pos, data, true, System.currentTimeMillis());
             Entry existing = CACHE.get(pos);
             boolean hasExisting = existing != null && (System.currentTimeMillis() - existing.receivedTimeMs < EXPIRE_MS);
             float smoothedRate = MetricResolver.smoothRate(
@@ -119,16 +131,21 @@ public class ClientTelemetryCache {
         }
     }
 
-    public static void touch(BlockPos pos) {
+    public static void touch(BlockPos pos, Direction face) {
         if (pos == null) {
             return;
         }
         Entry entry = CACHE.get(pos);
-        if (entry == null) {
-            return;
+        long now = System.currentTimeMillis();
+        if (entry != null && entry.data().sampledFace() == face && now - entry.receivedTimeMs() <= EXPIRE_MS) {
+            CACHE.put(pos, new Entry(entry.data(), entry.renderData(), now,
+                    entry.smoothedNetRate(), entry.etaResult()));
         }
-        CACHE.put(pos, new Entry(entry.data(), entry.renderData(), System.currentTimeMillis(),
-                entry.smoothedNetRate(), entry.etaResult()));
+
+        RateSample sample = RATE_CACHE.get(new RateKey(pos, face, true));
+        if (sample != null && now - sample.timeMs() <= EXPIRE_MS) {
+            updateLiveRates(pos, sample.data(), true, now);
+        }
     }
 
     public static TelemetryData get(BlockPos pos) {
@@ -180,12 +197,55 @@ public class ClientTelemetryCache {
         if (pos != null && !PinnedTargetManager.isPinned(pos)) {
             CACHE.remove(pos);
             RECIPE_CACHE.remove(pos);
+            RATE_CACHE.keySet().removeIf(key -> key.pos().equals(pos));
         }
     }
 
     public static void clear() {
         CACHE.clear();
         RECIPE_CACHE.clear();
+        RATE_CACHE.clear();
+    }
+
+    public static LiveRates calculateLiveRates(TelemetryData current, TelemetryData previous, long elapsedMs) {
+        if (current == null || previous == null || elapsedMs <= 0 || elapsedMs > EXPIRE_MS
+                || current.sampledFace() != previous.sampledFace()) return LiveRates.EMPTY;
+        var now = current.resourceSnapshot();
+        var before = previous.resourceSnapshot();
+        Float items = current.hasItems() && previous.hasItems() && !current.isItemsDisabledByServer()
+                && now != null && before != null && now.items() >= 0 && before.items() >= 0
+                ? (now.items() - before.items()) * (1000f / elapsedMs) : null;
+        Float fluid = current.hasFluids() && previous.hasFluids() && !current.isFluidsDisabledByServer()
+                && current.fluidCapacity() > 0 && current.fluidCapacity() == previous.fluidCapacity()
+                && (current.fluidAmount() == 0 || previous.fluidAmount() == 0
+                    || java.util.Objects.equals(current.fluidName(), previous.fluidName()))
+                ? (current.fluidAmount() - previous.fluidAmount()) * (50f / elapsedMs) : null;
+        Float energy = current.hasEnergy() && previous.hasEnergy() && !current.isEnergyDisabledByServer()
+                && now != null && before != null && now.energy() >= 0 && before.energy() >= 0
+                ? (now.energy() - before.energy()) * (50f / elapsedMs) : null;
+        return new LiveRates(items, fluid, energy);
+    }
+
+    public static LiveRates getLiveRates(BlockPos pos, TelemetryData data) {
+        if (pos == null || data == null) return LiveRates.EMPTY;
+        sweepIfDue();
+        long now = System.currentTimeMillis();
+        Entry entry = CACHE.get(pos);
+        boolean synced = entry != null && entry.data() == data && now - entry.receivedTimeMs() <= EXPIRE_MS;
+        RateSample sample = RATE_CACHE.get(new RateKey(pos, data.sampledFace(), synced));
+        if (sample != null && sample.data() == data) {
+            return now - sample.timeMs() <= EXPIRE_MS ? sample.rates() : LiveRates.EMPTY;
+        }
+        return updateLiveRates(pos, data, synced, now);
+    }
+
+    private static LiveRates updateLiveRates(BlockPos pos, TelemetryData data, boolean synced, long now) {
+        RateKey key = new RateKey(pos.immutable(), data.sampledFace(), synced);
+        RateSample previous = RATE_CACHE.get(key);
+        LiveRates rates = calculateLiveRates(data, previous != null ? previous.data() : null,
+                previous != null ? now - previous.timeMs() : 0);
+        RATE_CACHE.put(key, new RateSample(data, now, rates));
+        return rates;
     }
 
     public static long calculateRecipeEta(RecipeData current, RecipeData previous, long elapsedMs) {

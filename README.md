@@ -11,6 +11,7 @@ Machine Metrics is a client-side and server-synced telemetry HUD for Minecraft. 
 ### Features
 
 - **Real-Time Throughput:** Measures transfer rates for items (Items/s), fluids (mB/s, B/s), and energy (FE/t).
+- **Net Change:** Compares consecutive snapshots to show signed item, fluid, and energy changes in items/s, mB/t, and FE/t.
 - **Recipe Progress:** Shows progress and an estimated completion time for supported Mekanism, Thermal, and GTCEu machines. Warns about full outputs, low power, and missing inputs.
 - **Per-Side Tracking:** Checks individual block faces to show throughput per side.
 - **Machine State Badges:**
@@ -22,6 +23,7 @@ Machine Metrics is a client-side and server-synced telemetry HUD for Minecraft. 
   - Pin up to four machines and monitor their bottleneck states in a compact watchlist (server-configurable limit).
   - Auto-resizing box based on active lines.
   - Drag-and-drop position editor in the pause menu.
+  - Preview panel for positioning without a machine target; Smart InfoHUD offset avoids active Jade, WTHIT, and The One Probe tooltips.
   - Switches between anchors (`TOP_LEFT`, `TOP_RIGHT`, `BOTTOM_LEFT`, `BOTTOM_RIGHT`, `CROSSHAIR`).
   - Ignores static storage containers like chests, barrels, drawers, and AE2 cables.
 - **Client & Server Sync:**

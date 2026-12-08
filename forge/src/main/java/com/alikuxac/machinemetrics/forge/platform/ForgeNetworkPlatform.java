@@ -19,8 +19,8 @@ public final class ForgeNetworkPlatform {
     public static void install() {
         channel = ChannelBuilder
                 .named(ResourceLocation.fromNamespaceAndPath("machinemetrics", "main"))
-                .networkProtocolVersion(1)
-                .acceptedVersions((status, version) -> true)
+                .networkProtocolVersion(2)
+                .optional()
                 .simpleChannel();
 
         NetworkPlatform.setClientSender(payload ->

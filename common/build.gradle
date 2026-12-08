@@ -131,3 +131,15 @@ tasks.register('recipeTelemetryTest', JavaExec) {
     }
 }
 tasks.named('check') { dependsOn 'recipeTelemetryTest' }
+
+tasks.register('liveHudTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources-aka-client-extra.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.client.LiveHudTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+tasks.named('check') { dependsOn 'liveHudTest' }

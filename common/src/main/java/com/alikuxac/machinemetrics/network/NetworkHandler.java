@@ -79,7 +79,7 @@ public class NetworkHandler {
     }
 
     public static void register(NetworkPlatform.RegisterEvent event) {
-        NetworkPlatform.Registrar registrar = event.registrar("1.0.0");
+        NetworkPlatform.Registrar registrar = event.registrar("2.0.0");
 
         registrar.playToServer(
                 RequestTelemetryPayload.class,
@@ -216,7 +216,7 @@ public class NetworkHandler {
         boolean unchanged = lastSent != null && lastSent.stateHash() == stateHash
                 && !data.hasSignificantDelta(lastSent.data);
         if (unchanged && now - lastSent.timestampMs() < FULL_RESYNC_INTERVAL_MS) {
-            context.reply(new TelemetryHeartbeatPayload(targetPos));
+            context.reply(new TelemetryHeartbeatPayload(targetPos, data.sampledFace()));
             TelemetryRuntime.noteReply(scanNanos);
             return;
         }
@@ -236,7 +236,7 @@ public class NetworkHandler {
 
     private static void handleHeartbeatPayload(TelemetryHeartbeatPayload payload, NetworkPlatform.Context context) {
         context.enqueueWork(() -> {
-            ClientTelemetryCache.touch(payload.targetPos());
+            ClientTelemetryCache.touch(payload.targetPos(), payload.targetedFace());
         });
     }
 }

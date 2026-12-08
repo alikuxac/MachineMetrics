@@ -145,5 +145,8 @@
   "machinemetrics.config.compact_mode": "紧凑模式",
   "machinemetrics.config.show_machine_title": "机器名称",
   "machinemetrics.config.show_status_badge": "状态标记",
-  "machinemetrics.config.show_time_to_full": "填满所需时间"
+  "machinemetrics.config.show_time_to_full": "填满所需时间",
+  "machinemetrics.metrics.net_change": "净变化",
+  "machinemetrics.config.smart_infohud_offset": "信息面板智能偏移",
+  "machinemetrics.hud.sample_machine": "示例发电机"
 }

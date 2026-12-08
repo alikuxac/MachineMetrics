@@ -145,6 +145,8 @@
   "machinemetrics.config.compact_mode": "Chế độ gọn",
   "machinemetrics.config.show_machine_title": "Tên máy",
   "machinemetrics.config.show_status_badge": "Nhãn trạng thái",
-  "machinemetrics.config.show_time_to_full": "Thời gian đến khi đầy"
+  "machinemetrics.config.show_time_to_full": "Thời gian đến khi đầy",
+  "machinemetrics.metrics.net_change": "Thay đổi ròng",
+  "machinemetrics.config.smart_infohud_offset": "Tự căn HUD thông tin",
+  "machinemetrics.hud.sample_machine": "Máy phát mẫu"
 }
-

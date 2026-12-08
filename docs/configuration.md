@@ -75,6 +75,8 @@ Advanced client options such as colors, warning thresholds, inspection-item gati
   hud_y_offset = 10
   # HUD scale multiplier (range: 0.5 to 3.0)
   hudScale = 1.0
+  # Move below or beside active Jade, WTHIT, or The One Probe tooltips
+  smart_infohud_offset = true
   # Background and border colors in ARGB/RGB hex
   background_color = "#90000000"
   border_color = "#FF00FFCC"
@@ -107,6 +109,10 @@ Advanced client options such as colors, warning thresholds, inspection-item gati
 | `show_storage_capacity` | `true` | Shows container capacity progress bar. |
 | `show_time_to_full` | `true` | Shows estimated time until storage fills or empties (ETA). |
 | `show_targeted_face_io` | `true` | Shows targeted face directional I/O (`▶ [FACE] [I/O]`) and bottleneck diagnostics. |
+
+Smart InfoHUD offset changes the rendered position while a tooltip overlaps the HUD. With scale below 1.0, a HUD anchored at a top corner moves to the 10-pixel top margin when it fits beside the active tooltip, with a 6-pixel gap. Saved offsets remain unchanged. The position editor shows the configured anchor and offsets, with sample telemetry when no machine data is available. It keeps automatic offsets off during dragging.
+
+The net-change line compares stored amounts from consecutive polls. Positive values mean the buffer is filling; negative values mean it is draining. Items use items/s; fluids and energy use mB/t and FE/t at 20 ticks per second. The line waits for a second snapshot and resets after two seconds without data. Each block face keeps separate histories for local and server samples. Moving items between a machine's own slots can produce throughput while its net change stays at zero.
 
 ### Thresholds & Compact Settings (`[formatting]`)
 

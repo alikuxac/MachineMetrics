@@ -51,8 +51,77 @@ public record TelemetryData(
         BottleneckState targetedState,
         float targetedThroughput,
         RedstoneData redstoneData,
-        RecipeData recipeData
+        RecipeData recipeData,
+        ResourceSnapshot resourceSnapshot
 ) {
+    public record ResourceSnapshot(long items, long energy, Direction face) {}
+
+    public Direction sampledFace() {
+        return resourceSnapshot != null ? resourceSnapshot.face() : targetedFace;
+    }
+
+    public TelemetryData(
+            float itemThroughput,
+            boolean hasItems,
+            float fluidThroughput,
+            boolean hasFluids,
+            String fluidName,
+            long fluidAmount,
+            long fluidCapacity,
+            float energyDelta,
+            boolean hasEnergy,
+            float chemicalThroughput,
+            boolean hasChemicals,
+            String chemicalName,
+            long chemicalAmount,
+            long chemicalCapacity,
+            float kineticSpeed,
+            float kineticStress,
+            float kineticCapacity,
+            float kineticBlockStress,
+            boolean hasKinetic,
+            RotationDirection kineticDirection,
+            BottleneckState bottleneckState,
+            IntArrayList allSlotCounts,
+            IntArrayList allTankAmounts,
+            float[] sideMetrics,
+            short serverDisabledMask,
+            boolean hasAe2Network,
+            float aePowerRate,
+            float aePowerDrain,
+            float aeSubnetDrain,
+            int aeSubnetCount,
+            double aeStoredPower,
+            double aeMaxPower,
+            byte aeStabilityState,
+            boolean aeIsCreative,
+            int aeUsedChannels,
+            int aeMaxChannels,
+            long storageCurrent,
+            long storageMax,
+            float netRate,
+            byte logisticsFlags,
+            Direction targetedFace,
+            DirectionalIo targetedIo,
+            BottleneckState targetedState,
+            float targetedThroughput,
+            RedstoneData redstoneData,
+            RecipeData recipeData
+    ) {
+        this(
+                itemThroughput, hasItems, fluidThroughput, hasFluids, fluidName,
+                fluidAmount, fluidCapacity, energyDelta, hasEnergy, chemicalThroughput,
+                hasChemicals, chemicalName, chemicalAmount, chemicalCapacity, kineticSpeed,
+                kineticStress, kineticCapacity, kineticBlockStress, hasKinetic, kineticDirection,
+                bottleneckState, allSlotCounts, allTankAmounts, sideMetrics, serverDisabledMask,
+                hasAe2Network, aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount,
+                aeStoredPower, aeMaxPower, aeStabilityState, aeIsCreative, aeUsedChannels,
+                aeMaxChannels, storageCurrent, storageMax, netRate, logisticsFlags,
+                targetedFace, targetedIo, targetedState, targetedThroughput, redstoneData,
+                recipeData, null
+        );
+    }
+
     public enum BottleneckState {
         OPTIMAL,
         STARVED,
@@ -494,6 +563,7 @@ public record TelemetryData(
 
     public boolean hasSignificantDelta(TelemetryData other) {
         if (other == null) return true;
+        if (!java.util.Objects.equals(resourceSnapshot, other.resourceSnapshot)) return true;
         if (!java.util.Objects.equals(recipeData, other.recipeData)) return true;
         if (this.serverDisabledMask != other.serverDisabledMask) return true;
         if (this.bottleneckState != other.bottleneckState) return true;

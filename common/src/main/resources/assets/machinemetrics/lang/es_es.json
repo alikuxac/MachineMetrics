@@ -145,5 +145,8 @@
   "machinemetrics.config.compact_mode": "Modo compacto",
   "machinemetrics.config.show_machine_title": "Título de máquina",
   "machinemetrics.config.show_status_badge": "Insignia de estado",
-  "machinemetrics.config.show_time_to_full": "Tiempo hasta llenar"
+  "machinemetrics.config.show_time_to_full": "Tiempo hasta llenar",
+  "machinemetrics.metrics.net_change": "Cambio neto",
+  "machinemetrics.config.smart_infohud_offset": "Ajuste automático de InfoHUD",
+  "machinemetrics.hud.sample_machine": "Generador de ejemplo"
 }

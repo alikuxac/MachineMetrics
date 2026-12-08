@@ -643,7 +643,8 @@ public class ForgeClientTelemetrySampler {
                 hasAe2Network, aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount, aeStoredPower, aeMaxPower, aeStabilityState, aeIsCreative, aeUsedChannels, aeMaxChannels,
                 storageCurrent, storageMax, primaryNetRate, logisticsFlags,
                 targetedDiag.face(), targetedDiag.io(), targetedDiag.state(), targetedDiag.throughput(),
-                rsData, recipeData
+                rsData, recipeData,
+                new TelemetryData.ResourceSnapshot(hasItems ? currentItems : -1L, hasEnergy ? currentEnergy : -1L, hitFace)
         );
     }
 
