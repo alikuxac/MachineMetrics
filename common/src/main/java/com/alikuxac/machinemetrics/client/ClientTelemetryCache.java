@@ -2,6 +2,7 @@ package com.alikuxac.machinemetrics.client;
 
 import com.alikuxac.machinemetrics.config.ClientConfig;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
+import com.alikuxac.machinemetrics.telemetry.RecipeData;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -46,6 +47,8 @@ public class ClientTelemetryCache {
     ) {}
 
     private static final Map<BlockPos, Entry> CACHE = new ConcurrentHashMap<>();
+    private record RecipeSample(RecipeData data, long timeMs, long etaSeconds, boolean synced) {}
+    private static final Map<BlockPos, RecipeSample> RECIPE_CACHE = new ConcurrentHashMap<>();
     private static final long EXPIRE_MS = 2000L;
     private static final long SWEEP_INTERVAL_MS = 5000L;
     private static volatile long lastSweepMs = 0L;
@@ -56,6 +59,7 @@ public class ClientTelemetryCache {
             return;
         }
         lastSweepMs = now;
+        RECIPE_CACHE.entrySet().removeIf(entry -> now - entry.getValue().timeMs() > EXPIRE_MS);
         CACHE.entrySet().removeIf(entry -> {
             if (PinnedTargetManager.isPinned(entry.getKey())) {
                 return false;
@@ -84,7 +88,7 @@ public class ClientTelemetryCache {
                     data.isStorageDraining()
             );
 
-            CachedHudRenderData renderData = buildRenderData(data);
+            CachedHudRenderData renderData = buildRenderData(data, updateRecipeEta(pos, data, true, System.currentTimeMillis()));
             CACHE.put(pos, new Entry(data, renderData, System.currentTimeMillis(), smoothedRate, eta));
         }
     }
@@ -175,14 +179,54 @@ public class ClientTelemetryCache {
     public static void remove(BlockPos pos) {
         if (pos != null && !PinnedTargetManager.isPinned(pos)) {
             CACHE.remove(pos);
+            RECIPE_CACHE.remove(pos);
         }
     }
 
     public static void clear() {
         CACHE.clear();
+        RECIPE_CACHE.clear();
+    }
+
+    public static long calculateRecipeEta(RecipeData current, RecipeData previous, long elapsedMs) {
+        if (current == null || !current.hasProgress() || !current.active() || current.isStalled()) return -1;
+        if (current.progress() == current.maxProgress()) return 0;
+        if (previous == null || !previous.active() || previous.isStalled() || elapsedMs <= 0 || elapsedMs > EXPIRE_MS
+                || current.maxProgress() != previous.maxProgress() || current.progress() <= previous.progress()) return -1;
+        return (long) Math.ceil((current.maxProgress() - current.progress()) * (double) elapsedMs
+                / (current.progress() - previous.progress()) / 1000.0);
+    }
+
+    public static long getRecipeEta(BlockPos pos, TelemetryData data) {
+        if (pos == null) return -1;
+        sweepIfDue();
+        Entry entry = CACHE.get(pos);
+        boolean synced = entry != null && entry.data() == data && System.currentTimeMillis() - entry.receivedTimeMs() <= EXPIRE_MS;
+        return updateRecipeEta(pos, data, synced, System.currentTimeMillis());
+    }
+
+    private static long updateRecipeEta(BlockPos pos, TelemetryData data, boolean synced, long now) {
+        RecipeData recipe = data != null ? data.recipeData() : null;
+        if (recipe == null) {
+            RECIPE_CACHE.remove(pos);
+            return -1;
+        }
+        RecipeSample previous = RECIPE_CACHE.get(pos);
+        if (previous != null && previous.synced() != synced) previous = null;
+        if (previous != null && recipe.equals(previous.data())) {
+            return now - previous.timeMs() <= EXPIRE_MS ? previous.etaSeconds() : -1;
+        }
+        long eta = calculateRecipeEta(recipe, previous != null ? previous.data() : null,
+                previous != null ? now - previous.timeMs() : 0);
+        RECIPE_CACHE.put(pos.immutable(), new RecipeSample(recipe, now, eta, synced));
+        return eta;
     }
 
     public static CachedHudRenderData buildRenderData(TelemetryData data) {
+        return buildRenderData(data, -1);
+    }
+
+    private static CachedHudRenderData buildRenderData(TelemetryData data, long recipeEta) {
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
 
@@ -238,6 +282,10 @@ public class ClientTelemetryCache {
             compactMetricColor = idleColor;
         }
 
+        if (data.recipeData() != null && data.recipeData().hasProgress()) {
+            compactMetricStr = MetricResolver.formatRecipeProgress(data.recipeData(), recipeEta);
+            compactMetricColor = MetricResolver.getRecipeColor(data);
+        }
         Component compactTitleComp = Component.translatable("machinemetrics.hud.title");
         Component compactMetricComp = Component.literal(compactMetricStr);
 
@@ -246,12 +294,19 @@ public class ClientTelemetryCache {
         int compactWidth = Math.max(110, Math.max(compactTitleWidth, compactMetricWidth) + 30);
         int compactHeight = 30;
         int compactBadgeColor = getStatusColor(data.bottleneckState());
+        if (data.recipeData() != null && data.recipeData().isStalled()) compactBadgeColor = MetricResolver.getRecipeColor(data);
 
         Component detailedTitleComp = Component.translatable("machinemetrics.hud.detailed_title");
-        Component detailedStateComp = getStateComponent(data.bottleneckState());
+        Component detailedStateComp = MetricResolver.getMachineStateComponent(data);
         int detailedStateColor = getStatusColor(data.bottleneckState());
+        if (data.recipeData() != null && data.recipeData().isStalled()) detailedStateColor = MetricResolver.getRecipeColor(data);
 
         List<RenderRow> detailedRows = new ArrayList<>();
+        if (data.recipeData() != null && data.recipeData().hasProgress()) {
+            String value = MetricResolver.formatRecipeProgress(data.recipeData(), recipeEta);
+            detailedRows.add(new RenderRow(Component.translatable("machinemetrics.metrics.recipe_progress"),
+                    Component.literal(value), MetricResolver.getRecipeColor(data), font != null ? font.width(value) : 0));
+        }
 
         if (data.hasKinetic() || Math.abs(data.kineticSpeed()) > 0f || data.kineticCapacity() > 0f) {
             String dirSuffix = (data.kineticDirection() != null && data.kineticDirection() != CreateKineticInspector.RotationDirection.STATIONARY)

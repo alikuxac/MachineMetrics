@@ -1,6 +1,7 @@
 package com.alikuxac.machinemetrics.forge.telemetry;
 
 import com.alikuxac.machinemetrics.compat.CompatRegistry;
+import com.alikuxac.machinemetrics.compat.GenericCompatInspector;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector.AE2StabilityState;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
@@ -18,6 +19,7 @@ import com.alikuxac.machinemetrics.storage.BlockCapacityReader;
 import com.alikuxac.machinemetrics.storage.BlockCapacityReader.StorageCapacity;
 import com.alikuxac.machinemetrics.telemetry.DirectionalCapabilityScanner;
 import com.alikuxac.machinemetrics.telemetry.RedstoneData;
+import com.alikuxac.machinemetrics.telemetry.RecipeData;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.client.Minecraft;
@@ -327,11 +329,15 @@ public class ForgeClientTelemetrySampler {
                 || CompatRegistry.isSophisticatedStorageBlock(level, pos);
 
         boolean hasChemicalStorage = hasChemicals && chemicalCapacity > 0;
+        String namespace = CompatRegistry.namespaceOf(level, pos);
+        RecipeData recipeData = CompatRegistry.runAdapter("machine.recipe." + namespace,
+                () -> GenericCompatInspector.inspect(be, namespace).recipeData(), null);
+        if (recipeData != null) hasAnyCapability = true;
 
         if (!hasAnyCapability && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage) {
             return TelemetryData.empty();
         }
-        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
+        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && recipeData == null && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
             return TelemetryData.empty();
         }
 
@@ -467,6 +473,8 @@ public class ForgeClientTelemetrySampler {
         TelemetryData.BottleneckState state;
         if (isOverstressed) {
             state = TelemetryData.BottleneckState.OVERLOADED;
+        } else if (recipeData != null) {
+            state = recipeData.bottleneckState();
         } else if (hasAe2Network && aeStabilityState == (byte) AE2StabilityState.BROWNOUT.ordinal()) {
             state = TelemetryData.BottleneckState.STARVED;
         } else if (hasKinetic && Math.abs(kineticSpeed) > 0.001f) {
@@ -635,7 +643,7 @@ public class ForgeClientTelemetrySampler {
                 hasAe2Network, aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount, aeStoredPower, aeMaxPower, aeStabilityState, aeIsCreative, aeUsedChannels, aeMaxChannels,
                 storageCurrent, storageMax, primaryNetRate, logisticsFlags,
                 targetedDiag.face(), targetedDiag.io(), targetedDiag.state(), targetedDiag.throughput(),
-                rsData
+                rsData, recipeData
         );
     }
 

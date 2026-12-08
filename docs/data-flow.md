@@ -122,6 +122,8 @@ Rates use differential time sampling against `SampleHistory`:
 | `0x80` | Server Disabled Mask | `short serverDisabledMask` (Flags restricted features) |
 | `0x100` | Storage | `logisticsFlags`, `storageCurrent`, `storageMax`, `netRate` |
 | `0x200` | Targeted Face | `byte targetedFace`, `byte targetedIoDirection`, `byte targetedState`, `float targetedThroughput` |
+| `0x400` | Redstone | Redstone component state |
+| `0x800` | Recipe | `varint progress`, `varint maxProgress`, `boolean active`, `byte stallReason` |
 
 > The presence mask is a **varint**, not a single byte: the storage bit (`0x100`) and targeted face bit (`0x200`) exceed 8 bits, so packets carrying storage or targeted face data use a 2-byte varint header.
 
@@ -156,6 +158,8 @@ flowchart LR
    - `MetricResolver.calculateEta` divides remaining capacity (or current stored quantity when draining) by the smoothed rate:
      $$T_{\text{seconds}} = \frac{\text{Capacity} - \text{Current}}{R_{\text{smooth}}}$$
    - Returns `FULL_IN`, `EMPTY_IN`, `STATIONARY` (when $|R| \le 0.001$), or `INFINITE`.
+   - Recipe ETA uses observed work completed per second in `ClientTelemetryCache`, independently of storage rates. It shows `-` until two advancing samples arrive, and resets when a recipe restarts, pauses, stalls, expires, or switches between local and server sampling.
+   - Supported Mekanism, Thermal, and GTCEu recipe layouts provide progress and stall causes. The HUD shows `Output Full` in red, `Low Power` in orange, and `Missing Input` in yellow when the adapter can identify the cause. Missing adapter data leaves the generic machine status in place.
 3. **Formatting & Color Coding**:
    - `MetricResolver` formats numbers (`%,d` up to 10M, compact units above) and builds the 10-block progress bar (`[████░░░░░░]`, 1 block = 10%).
    - Evaluates fill ratio against configured warning and critical percentage thresholds.

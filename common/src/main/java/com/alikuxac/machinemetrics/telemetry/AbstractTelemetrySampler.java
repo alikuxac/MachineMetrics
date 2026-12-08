@@ -331,6 +331,7 @@ public abstract class AbstractTelemetrySampler {
         }
 
         String namespace = CompatRegistry.namespaceOf(level, pos);
+        RecipeData recipeData = null;
         if (CompatRegistry.NAMESPACE_THERMAL.equals(namespace)
                 || namespace.startsWith(CompatRegistry.NAMESPACE_THERMAL + "_")
                 || CompatRegistry.NAMESPACE_MEKANISM.equals(namespace)
@@ -342,6 +343,8 @@ public abstract class AbstractTelemetrySampler {
             GenericCompatInspector.Metrics modMetrics = CompatRegistry.runAdapter(
                     adapterId, () -> GenericCompatInspector.inspect(be, namespace), GenericCompatInspector.Metrics.EMPTY);
             compatibilityActive = modMetrics.active();
+            recipeData = modMetrics.recipeData();
+            if (recipeData != null) hasAnyCapability = true;
             if (modMetrics.recognized() && (modMetrics.energyAvailable() || compatibilityActive)) {
                 hasAnyCapability = true;
             }
@@ -418,7 +421,7 @@ public abstract class AbstractTelemetrySampler {
             markInert(level, pos, now);
             return TelemetryData.empty();
         }
-        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && !hasCompatEnergy && !compatibilityActive
+        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && !hasCompatEnergy && !compatibilityActive && recipeData == null
                 && !hasKinetic && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
             markInert(level, pos, now);
             return TelemetryData.empty();
@@ -606,6 +609,8 @@ public abstract class AbstractTelemetrySampler {
         TelemetryData.BottleneckState state;
         if (isOverstressed) {
             state = TelemetryData.BottleneckState.OVERLOADED;
+        } else if (recipeData != null) {
+            state = recipeData.bottleneckState();
         } else if (hasAe2Network && aeStabilityState == (byte) AE2NetworkInspector.AE2StabilityState.BROWNOUT.ordinal()) {
             state = TelemetryData.BottleneckState.STARVED;
         } else if (hasKinetic && Math.abs(kineticSpeed) > 0.001f) {
@@ -771,7 +776,7 @@ public abstract class AbstractTelemetrySampler {
                 hasAe2Network, aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount, aeStoredPower, aeMaxPower, aeStabilityState, aeIsCreative, aeUsedChannels, aeMaxChannels,
                 storageCurrent, storageMax, primaryNetRate, logisticsFlags,
                 targetedDiag.face(), targetedDiag.io(), targetedDiag.state(), targetedDiag.throughput(),
-                rsData
+                rsData, recipeData
         );
     }
 

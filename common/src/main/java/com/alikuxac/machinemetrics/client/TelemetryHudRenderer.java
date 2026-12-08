@@ -106,13 +106,15 @@ public class TelemetryHudRenderer {
                 data.targetedIo(),
                 data.targetedState(),
                 data.targetedThroughput(),
-                data.redstoneData()
+                data.redstoneData(),
+                data.recipeData()
         );
     }
 
     private static List<HudLine> getCachedLines(String machineName, TelemetryData data, MetricResolver.EtaResult eta,
                                                 BlockPos pos, Direction face) {
-        int dataSig = computeDataSignature(data);
+        long recipeEta = ClientTelemetryCache.getRecipeEta(pos, data);
+        int dataSig = java.util.Objects.hash(computeDataSignature(data), recipeEta);
         int configSig = computeConfigSignature();
         if (cachedLines != null
                 && pos != null && pos.equals(cachedLinesPos)
@@ -121,7 +123,7 @@ public class TelemetryHudRenderer {
                 && configSig == cachedLinesConfigSig) {
             return cachedLines;
         }
-        List<HudLine> lines = buildHudLines(machineName, data, eta);
+        List<HudLine> lines = buildHudLines(machineName, data, eta, recipeEta);
         cachedLines = lines;
         cachedLinesPos = pos;
         cachedLinesFace = face;
@@ -171,7 +173,8 @@ public class TelemetryHudRenderer {
 
     private static List<HudLine> getCachedPinnedLines(String machineName, TelemetryData data, MetricResolver.EtaResult eta,
                                                       BlockPos pos, Direction face) {
-        int dataSig = computeDataSignature(data);
+        long recipeEta = ClientTelemetryCache.getRecipeEta(pos, data);
+        int dataSig = java.util.Objects.hash(computeDataSignature(data), recipeEta);
         int configSig = computeConfigSignature();
         if (cachedPinnedLines != null
                 && pos != null && pos.equals(cachedPinnedLinesPos)
@@ -180,7 +183,7 @@ public class TelemetryHudRenderer {
                 && configSig == cachedPinnedLinesConfigSig) {
             return cachedPinnedLines;
         }
-        List<HudLine> rawLines = buildHudLines(machineName, data, eta);
+        List<HudLine> rawLines = buildHudLines(machineName, data, eta, recipeEta);
         List<HudLine> pinnedLines = attachPinnedBadge(rawLines);
         cachedPinnedLines = pinnedLines;
         cachedPinnedLinesPos = pos;
@@ -381,14 +384,23 @@ public class TelemetryHudRenderer {
             boolean bottleneck = state == TelemetryData.BottleneckState.STARVED
                     || state == TelemetryData.BottleneckState.CLOGGED || state == TelemetryData.BottleneckState.OVERLOADED;
             Component status = missing ? Component.translatable("machinemetrics.pin.unavailable")
-                    : MetricResolver.getStateComponent(state);
+                    : MetricResolver.getMachineStateComponent(data);
             MutableComponent row = Component.literal(bottleneck ? "! " : "  ")
                     .append(target.machineName() + " (" + target.pos().toShortString() + ") | ")
                     .append(status);
             if (bottleneck) row.withStyle(ChatFormatting.BOLD);
-            lines.add(new HudLine(row, bottleneck ? 0xFFFFAA55 : 0xFFCCCCCC));
+            int color = !missing && data.recipeData() != null && data.recipeData().isStalled()
+                    ? MetricResolver.getRecipeColor(data) : bottleneck ? 0xFFFFAA55 : 0xFFCCCCCC;
+            lines.add(new HudLine(row, color));
         }
         return lines.size() > 1 ? lines : List.of();
+    }
+
+    private static void addRecipeLine(List<HudLine> lines, TelemetryData data, long etaSeconds) {
+        if (data.recipeData() == null || !data.recipeData().hasProgress()) return;
+        Component text = Component.translatable("machinemetrics.metrics.recipe_progress")
+                .append(": " + MetricResolver.formatRecipeProgress(data.recipeData(), etaSeconds));
+        lines.add(new HudLine(text, MetricResolver.getRecipeColor(data)));
     }
 
     public static List<HudLine> buildHudLines(String machineName, TelemetryData data) {
@@ -396,6 +408,10 @@ public class TelemetryHudRenderer {
     }
 
     public static List<HudLine> buildHudLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta) {
+        return buildHudLines(machineName, data, cachedEta, -1);
+    }
+
+    public static List<HudLine> buildHudLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta, long recipeEta) {
         List<HudLine> lines = new ArrayList<>();
 
         boolean isCompact = ClientConfig.COMPACT_MODE != null && ClientConfig.COMPACT_MODE.get();
@@ -422,6 +438,7 @@ public class TelemetryHudRenderer {
             }
             int headerColor = ClientConfig.parseHexColor(ClientConfig.COLOR_HEADER, 0x00FFCC);
             lines.add(new HudLine(Component.literal(resolved), headerColor));
+            addRecipeLine(lines, data, recipeEta);
             return lines;
         }
 
@@ -472,7 +489,7 @@ public class TelemetryHudRenderer {
                     };
                 } else if (data.bottleneckState() != null) {
                     if (!suppressZeroRates || data.bottleneckState() != TelemetryData.BottleneckState.IDLE) {
-                        stateComp = MetricResolver.getStateComponent(data.bottleneckState());
+                        stateComp = MetricResolver.getMachineStateComponent(data);
                     }
                 }
             }
@@ -499,6 +516,7 @@ public class TelemetryHudRenderer {
         }
 
         Component disabledServerComp = Component.translatable("machinemetrics.metrics.disabled_by_server");
+        addRecipeLine(lines, data, recipeEta);
         int disabledColor = 0xFF6666;
 
         boolean isCreateInstalled = CreateKineticInspector.isCreateLoaded();

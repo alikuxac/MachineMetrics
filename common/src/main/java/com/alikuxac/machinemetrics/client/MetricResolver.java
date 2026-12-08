@@ -390,6 +390,36 @@ public class MetricResolver {
         return CreateKineticInspector.RotationDirection.fromSpeed(speed).getLabel();
     }
 
+    public static int getRecipeColor(TelemetryData data) {
+        if (data.recipeData() == null) return 0x55FF55;
+        return switch (data.recipeData().stallReason()) {
+            case OUTPUT_FULL -> 0xFF5555;
+            case LOW_POWER -> 0xFFAA00;
+            case MISSING_INPUT -> 0xFFFF55;
+            case NONE -> 0x55FF55;
+        };
+    }
+
+    public static MutableComponent getMachineStateComponent(TelemetryData data) {
+        if (data.recipeData() == null || !data.recipeData().isStalled()) return getStateComponent(data.bottleneckState());
+        String key = switch (data.recipeData().stallReason()) {
+            case OUTPUT_FULL -> "output_full";
+            case LOW_POWER -> "low_power";
+            case MISSING_INPUT -> "missing_input";
+            case NONE -> "idle";
+        };
+        return Component.translatable("machinemetrics.state." + key)
+                .withStyle(style -> style.withColor(getRecipeColor(data)));
+    }
+
+    public static String formatRecipeProgress(com.alikuxac.machinemetrics.telemetry.RecipeData recipe, long etaSeconds) {
+        if (!recipe.hasProgress()) return "-";
+        String progress = String.format(Locale.ROOT, "%.0f%% (%d / %d)",
+                recipe.progress() * 100.0 / recipe.maxProgress(), recipe.progress(), recipe.maxProgress());
+        return progress + " | " + Component.translatable("machinemetrics.metrics.recipe_eta").getString()
+                + ": " + (etaSeconds >= 0 ? formatDuration(etaSeconds) : "-");
+    }
+
     public static MutableComponent getStateComponent(TelemetryData.BottleneckState state) {
         if (state == null) {
             return Component.translatable("machinemetrics.state.idle").withStyle(ChatFormatting.GRAY);
@@ -501,6 +531,15 @@ public class MetricResolver {
         String headroomStr = formatHeadroom(headroom);
         String loadPctStr = String.format(Locale.ROOT, "%.0f", loadPct);
         String stateStr = resolveStateLabelWithFormatting(data != null ? data.bottleneckState() : TelemetryData.BottleneckState.IDLE);
+        if (data != null && data.recipeData() != null && data.recipeData().isStalled()) {
+            ChatFormatting color = switch (data.recipeData().stallReason()) {
+                case OUTPUT_FULL -> ChatFormatting.RED;
+                case LOW_POWER -> ChatFormatting.GOLD;
+                case MISSING_INPUT -> ChatFormatting.YELLOW;
+                case NONE -> ChatFormatting.GREEN;
+            };
+            stateStr = color + getMachineStateComponent(data).getString();
+        }
 
         boolean itemsDisabled = data != null && data.isItemsDisabledByServer();
         boolean fluidsDisabled = data != null && data.isFluidsDisabledByServer();

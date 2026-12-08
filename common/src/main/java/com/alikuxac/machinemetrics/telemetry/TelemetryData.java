@@ -50,7 +50,8 @@ public record TelemetryData(
         DirectionalIo targetedIo,
         BottleneckState targetedState,
         float targetedThroughput,
-        RedstoneData redstoneData
+        RedstoneData redstoneData,
+        RecipeData recipeData
 ) {
     public enum BottleneckState {
         OPTIMAL,
@@ -231,7 +232,7 @@ public record TelemetryData(
                 hasAe2Network, aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount, aeStoredPower, aeMaxPower, aeStabilityState, aeIsCreative, aeUsedChannels, aeMaxChannels,
                 storageCurrent, storageMax, netRate, logisticsFlags,
                 null, DirectionalIo.NONE, BottleneckState.IDLE, 0.0f,
-                null
+                null, null
         );
     }
 
@@ -293,7 +294,7 @@ public record TelemetryData(
                 hasAe2Network, aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount, aeStoredPower, aeMaxPower, aeStabilityState, aeIsCreative, aeUsedChannels, aeMaxChannels,
                 storageCurrent, storageMax, netRate, logisticsFlags,
                 targetedFace, targetedIo, targetedState, targetedThroughput,
-                null
+                null, null
         );
     }
 
@@ -311,7 +312,7 @@ public record TelemetryData(
             false, 0f, 0f, 0f, 0, 0.0, 0.0, (byte) 0, false, 0, 0,
             0L, 0L, 0.0f, (byte) 0,
             null, DirectionalIo.NONE, BottleneckState.IDLE, 0.0f,
-            null
+            null, null
     );
 
     public static TelemetryData ofRedstone(RedstoneData redstoneData) {
@@ -329,7 +330,7 @@ public record TelemetryData(
                 false, 0f, 0f, 0f, 0, 0.0, 0.0, (byte) 0, false, 0, 0,
                 0L, 0L, 0.0f, (byte) 0,
                 null, DirectionalIo.NONE, BottleneckState.IDLE, 0.0f,
-                redstoneData
+                redstoneData, null
         );
     }
 
@@ -338,7 +339,7 @@ public record TelemetryData(
     }
 
     public boolean isEmpty() {
-        return !hasItems && !hasFluids && !hasEnergy && !hasChemicals && !hasKinetic && !hasAe2Network && !hasStorage() && !hasRedstone() && serverDisabledMask == 0;
+        return !hasItems && !hasFluids && !hasEnergy && !hasChemicals && !hasKinetic && !hasAe2Network && !hasStorage() && !hasRedstone() && recipeData == null && serverDisabledMask == 0;
     }
 
     public boolean hasRedstone() {
@@ -487,11 +488,13 @@ public record TelemetryData(
         hash = hashInt(hash, targetedState != null ? targetedState.ordinal() : -1);
         hash = hashFloat(hash, targetedThroughput);
         hash = hashInt(hash, redstoneData != null ? redstoneData.hashCode() : 0);
+        hash = hashInt(hash, recipeData != null ? recipeData.hashCode() : 0);
         return (byte) ((hash >>> 24) ^ (hash >>> 16) ^ (hash >>> 8) ^ hash);
     }
 
     public boolean hasSignificantDelta(TelemetryData other) {
         if (other == null) return true;
+        if (!java.util.Objects.equals(recipeData, other.recipeData)) return true;
         if (this.serverDisabledMask != other.serverDisabledMask) return true;
         if (this.bottleneckState != other.bottleneckState) return true;
         if (this.kineticDirection != other.kineticDirection) return true;

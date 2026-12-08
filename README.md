@@ -11,6 +11,7 @@ Machine Metrics is a client-side and server-synced telemetry HUD for Minecraft. 
 ### Features
 
 - **Real-Time Throughput:** Measures transfer rates for items (Items/s), fluids (mB/s, B/s), and energy (FE/t).
+- **Recipe Progress:** Shows progress and an estimated completion time for supported Mekanism, Thermal, and GTCEu machines. Warns about full outputs, low power, and missing inputs.
 - **Per-Side Tracking:** Checks individual block faces to show throughput per side.
 - **Machine State Badges:**
   - `OPTIMAL`: Machine is processing or moving materials.

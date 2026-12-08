@@ -3,6 +3,7 @@ package com.alikuxac.machinemetrics.network;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
 import com.alikuxac.machinemetrics.telemetry.DirectionalIo;
 import com.alikuxac.machinemetrics.telemetry.RedstoneData;
+import com.alikuxac.machinemetrics.telemetry.RecipeData;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.core.BlockPos;
@@ -56,7 +57,8 @@ public record SyncTelemetryPayload(
         byte targetedIoDirection,
         byte targetedState,
         float targetedThroughput,
-        RedstoneData redstoneData
+        RedstoneData redstoneData,
+        RecipeData recipeData
 ) implements CustomPacketPayload {
     public static final Type<SyncTelemetryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("machinemetrics", "sync_telemetry"));
 
@@ -116,7 +118,8 @@ public record SyncTelemetryPayload(
                 ioByte,
                 stateByte,
                 data.targetedThroughput(),
-                data.redstoneData()
+                data.redstoneData(),
+                data.recipeData()
         );
     }
 
@@ -173,7 +176,8 @@ public record SyncTelemetryPayload(
                 io,
                 tState,
                 targetedThroughput,
-                redstoneData
+                redstoneData,
+                recipeData
         );
     }
 
@@ -190,12 +194,13 @@ public record SyncTelemetryPayload(
     public static final int PRESENT_STORAGE        = 1 << 8;
     public static final int PRESENT_TARGETED_FACE  = 1 << 9;
     public static final int PRESENT_REDSTONE       = 1 << 10;
+    public static final int PRESENT_RECIPE         = 1 << 11;
 
     public static final int MAX_NAME_LENGTH = 64;
 
     private static final int KNOWN_FLAGS = PRESENT_ITEMS | PRESENT_FLUIDS | PRESENT_ENERGY | PRESENT_KINETIC
             | PRESENT_CHEMICALS | PRESENT_AE2 | PRESENT_SIDES | PRESENT_DISABLED | PRESENT_STORAGE | PRESENT_TARGETED_FACE
-            | PRESENT_REDSTONE;
+            | PRESENT_REDSTONE | PRESENT_RECIPE;
 
     private static boolean hasActiveSides(float[] sides) {
         if (sides == null) return false;
@@ -240,6 +245,7 @@ public record SyncTelemetryPayload(
         if (payload.redstoneData != null) {
             flags |= PRESENT_REDSTONE;
         }
+        if (payload.recipeData != null) flags |= PRESENT_RECIPE;
 
         buf.writeBlockPos(payload.targetPos);
         buf.writeByte(payload.machineState);
@@ -326,6 +332,12 @@ public record SyncTelemetryPayload(
 
         if ((flags & PRESENT_REDSTONE) != 0 && payload.redstoneData != null) {
             encodeRedstone(buf, payload.redstoneData);
+        }
+        if ((flags & PRESENT_RECIPE) != 0) {
+            buf.writeVarInt(payload.recipeData.progress());
+            buf.writeVarInt(payload.recipeData.maxProgress());
+            buf.writeBoolean(payload.recipeData.active());
+            buf.writeByte(payload.recipeData.stallReason().ordinal());
         }
     }
 
@@ -449,6 +461,16 @@ public record SyncTelemetryPayload(
         if ((flags & PRESENT_REDSTONE) != 0) {
             redstoneData = decodeRedstone(buf);
         }
+        RecipeData recipeData = null;
+        if ((flags & PRESENT_RECIPE) != 0) {
+            int progress = buf.readVarInt();
+            int maxProgress = buf.readVarInt();
+            boolean active = buf.readBoolean();
+            int reason = buf.readUnsignedByte();
+            var reasons = RecipeData.StallReason.values();
+            recipeData = new RecipeData(progress, maxProgress, active,
+                    reason < reasons.length ? reasons[reason] : RecipeData.StallReason.NONE);
+        }
 
         return new SyncTelemetryPayload(
                 targetPos,
@@ -494,7 +516,8 @@ public record SyncTelemetryPayload(
                 targetedIoDirection,
                 targetedState,
                 targetedThroughput,
-                redstoneData
+                redstoneData,
+                recipeData
         );
     }
 
