@@ -26,7 +26,7 @@ public class MachinemetricsForge {
 
     public MachinemetricsForge(FMLJavaModLoadingContext context) {
         ForgeConfigFactory.install();
-        ForgeConfigReload.install();
+        ForgeConfigReload.install(context.getContainer());
         ForgeStorageLookup.install();
         ForgeNetworkPlatform.install();
         NetworkPlatform.setRegistrationHook(NetworkHandler::register);

@@ -143,3 +143,44 @@ tasks.register('liveHudTest', JavaExec) {
     }
 }
 tasks.named('check') { dependsOn 'liveHudTest' }
+
+tasks.register('compactHudTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources-aka-client-extra.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.client.CompactHudTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+tasks.named('check') { dependsOn 'compactHudTest' }
+
+tasks.register('configReloadTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.platform.config.ConfigReloadTest'
+}
+
+tasks.named('check') { dependsOn 'configReloadTest' }
+
+tasks.register('clientConfigReloadCommandTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources-aka-client-extra.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.command.ClientConfigReloadCommandTest'
+}
+
+tasks.named('check') { dependsOn 'clientConfigReloadCommandTest' }
+
+tasks.register('configScreenTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources-aka-client-extra.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.client.MachineMetricsConfigScreenTest'
+}
+
+tasks.named('check') { dependsOn 'configScreenTest' }

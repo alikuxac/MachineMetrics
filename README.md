@@ -12,6 +12,7 @@ Machine Metrics is a client-side and server-synced telemetry HUD for Minecraft. 
 
 - **Real-Time Throughput:** Measures transfer rates for items (Items/s), fluids (mB/s, B/s), and energy (FE/t).
 - **Net Change:** Compares consecutive snapshots to show signed item, fluid, and energy changes in items/s, mB/t, and FE/t.
+- **Compact HUD:** Shows up to two target metrics with active warnings. Recipe progress and net change keep their own rows.
 - **Recipe Progress:** Shows progress and an estimated completion time for supported Mekanism, Thermal, and GTCEu machines. Warns about full outputs, low power, and missing inputs.
 - **Per-Side Tracking:** Checks individual block faces to show throughput per side.
 - **Machine State Badges:**
@@ -56,14 +57,15 @@ Machine Metrics is a client-side and server-synced telemetry HUD for Minecraft. 
 
 - **Toggle HUD:** `H` (changeable in `Options -> Controls -> Key Binds`) or `/mm hud toggle`.
 - **Commands:** See the [Command Reference](docs/commands.md) for HUD, pinning, diagnostics, and server administration.
+- **Reload Client Config:** Save `config/machinemetrics-client.toml`, then run `/mm reload client` to apply changes without OP, cheats, or a restart.
 - **Open HUD Editor:**
-  - In Main Menu: Go to `Mods` -> select `Machine Metrics` -> click **Config**.
+  - In Main Menu: Go to `Mods` -> select `Machine Metrics` -> click **Config**. Choose settings in **Display**, **Resources**, and **Machines**, or open **Position & Layout**.
   - In-Game: Press `ESC` and click **Machinemetrics HUD** in the top right.
 - **Settings:**
-  - Client visual settings, offsets, presets, and colors: `config/machinemetrics-client.toml` or via the in-game editor.
-  - Server metrics permissions and toggles: `config/machinemetrics-server.toml`.
+  - HUD toggles, offsets, and presets: use the in-game settings. Custom compact text, colors, and thresholds: edit `config/machinemetrics-client.toml`.
+  - Server metrics permissions and toggles: the active `machinemetrics-server.toml`, normally in the world's `serverconfig` folder.
   - See the [Configuration Guide](docs/configuration.md) for keys and compact template placeholders.
-  - See the [Telemetry Data Flow](docs/data-flow.md) for network packet flow and capability sampling architecture.
+  - See [How Machine Metrics Gets Its Numbers](docs/data-flow.md) to read rates, storage, warnings, and pinned machines.
 
 ---
 

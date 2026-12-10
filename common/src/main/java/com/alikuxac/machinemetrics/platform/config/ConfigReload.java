@@ -24,16 +24,10 @@ public final class ConfigReload {
     }
 
     public static void reloadClient() {
-        try {
-            handler.reloadClient();
-        } catch (Throwable ignored) {
-        }
+        handler.reloadClient();
     }
 
     public static void reloadServer() {
-        try {
-            handler.reloadServer();
-        } catch (Throwable ignored) {
-        }
+        handler.reloadServer();
     }
 }

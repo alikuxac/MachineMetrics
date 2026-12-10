@@ -18,6 +18,9 @@ import java.util.Optional;
 
 public class MetricResolver {
 
+    public static final String DEFAULT_COMPACT_TEMPLATE = "{name} | {summary}";
+    public static final String LEGACY_COMPACT_TEMPLATE = "{name} | {speed} RPM {dir} | {stress}/{cap} SU ({load_pct}%) | {state}";
+
     public static String formatCompactNumber(float value) {
         boolean compact = ClientConfig.COMPACT_NUMBERS == null || ClientConfig.COMPACT_NUMBERS.get();
         return formatCompactNumber(value, compact);
@@ -663,6 +666,7 @@ public class MetricResolver {
         }
 
         return effectiveTemplate
+                .replace("{summary}", template.contains("{summary}") ? CompactHudSummary.build(data, eta).getString() : "")
                 .replace("{name}", hideTitle ? "" : (blockName != null ? blockName : Component.translatable("machinemetrics.hud.title").getString()))
                 .replace("{speed}", kineticDisabled ? "—" : speedStr)
                 .replace("{dir}", kineticDisabled ? "—" : dirStr)

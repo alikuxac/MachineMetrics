@@ -83,6 +83,22 @@ public class TelemetryHudRenderer {
                 ClientConfig.COLOR_FLUIDS != null ? ClientConfig.COLOR_FLUIDS.get() : "",
                 ClientConfig.COLOR_CHEMICALS != null ? ClientConfig.COLOR_CHEMICALS.get() : "",
                 ClientConfig.COLOR_KINETIC != null ? ClientConfig.COLOR_KINETIC.get() : "",
+                ClientConfig.COMPACT_NUMBERS.get(),
+                ClientConfig.SHOW_SPEED.get(), ClientConfig.SHOW_ROTATION_DIRECTION.get(),
+                ClientConfig.SHOW_NETWORK_STRESS.get(), ClientConfig.SHOW_HEADROOM.get(), ClientConfig.SHOW_LOCAL_IMPACT.get(),
+                ClientConfig.SHOW_ENERGY_FE.get(), ClientConfig.SHOW_ITEMS_THROUGHPUT.get(),
+                ClientConfig.SHOW_FLUIDS_THROUGHPUT.get(), ClientConfig.SHOW_CHEMICALS_THROUGHPUT.get(),
+                ClientConfig.SHOW_AE2_POWER.get(), ClientConfig.SHOW_AE2_STABILITY.get(), ClientConfig.SHOW_AE2_CHANNELS.get(),
+                ClientConfig.AUTO_HIDE_AE2_CHANNELS_WITH_INFOHUD.get(), ClientConfig.AE2_POWER_UNIT.get(),
+                AE2NetworkInspector.getClientSelectedPowerUnit(), InfoHudDetector.isInfoHudPresent(),
+                ClientConfig.COLOR_ENERGY_POSITIVE.get(), ClientConfig.COLOR_ENERGY_NEGATIVE.get(),
+                ClientConfig.COLOR_AE2_POWER.get(), ClientConfig.COLOR_AE2_BROWNOUT.get(),
+                ClientConfig.COLOR_STORAGE_NORMAL.get(), ClientConfig.COLOR_STORAGE_WARNING.get(), ClientConfig.COLOR_STORAGE_CRITICAL.get(),
+                ClientConfig.COLOR_ETA_NORMAL.get(), ClientConfig.COLOR_ETA_WARNING.get(), ClientConfig.COLOR_ETA_CRITICAL.get(),
+                ClientConfig.STORAGE_WARNING_THRESHOLD.get(), ClientConfig.STORAGE_CRITICAL_THRESHOLD.get(),
+                ClientConfig.ETA_WARNING_THRESHOLD_SECONDS.get(), ClientConfig.ETA_CRITICAL_THRESHOLD_SECONDS.get(),
+                ClientConfig.COLOR_STATE_STARVED.get(), ClientConfig.COLOR_STATE_CLOGGED.get(), ClientConfig.COLOR_STATE_OVERLOADED.get(),
+                ClientConfig.COLOR_REDSTONE_ACTIVE.get(), ClientConfig.COLOR_REDSTONE_IDLE.get(), ClientConfig.COLOR_REDSTONE_LOCKED.get(),
                 ClientConfig.SHOW_TARGETED_FACE_IO != null && ClientConfig.SHOW_TARGETED_FACE_IO.get(),
                 ClientConfig.SHOW_REDSTONE != null && ClientConfig.SHOW_REDSTONE.get(),
                 ClientConfig.REQUIRE_INSPECTION_ITEM != null && ClientConfig.REQUIRE_INSPECTION_ITEM.get()
@@ -115,7 +131,13 @@ public class TelemetryHudRenderer {
                 data.targetedState(),
                 data.targetedThroughput(),
                 data.redstoneData(),
-                data.recipeData()
+                data.recipeData(),
+                data.kineticStress(), data.kineticCapacity(), data.kineticBlockStress(), data.kineticDirection(),
+                data.fluidAmount(), data.fluidCapacity(), data.fluidName(),
+                data.chemicalAmount(), data.chemicalCapacity(), data.chemicalName(),
+                data.aePowerRate(), data.aePowerDrain(), data.aeSubnetDrain(), data.aeSubnetCount(),
+                data.aeStoredPower(), data.aeMaxPower(), data.aeStabilityState(), data.aeIsCreative(),
+                data.aeUsedChannels(), data.aeMaxChannels(), data.logisticsFlags()
         );
     }
 
@@ -123,7 +145,7 @@ public class TelemetryHudRenderer {
                                                 BlockPos pos, Direction face) {
         long recipeEta = ClientTelemetryCache.getRecipeEta(pos, data);
         var rates = ClientTelemetryCache.getLiveRates(pos, data);
-        int dataSig = java.util.Objects.hash(computeDataSignature(data), recipeEta, rates);
+        int dataSig = java.util.Objects.hash(computeDataSignature(data), machineName, eta, recipeEta, rates);
         int configSig = computeConfigSignature();
         if (cachedLines != null
                 && pos != null && pos.equals(cachedLinesPos)
@@ -184,7 +206,7 @@ public class TelemetryHudRenderer {
                                                       BlockPos pos, Direction face) {
         long recipeEta = ClientTelemetryCache.getRecipeEta(pos, data);
         var rates = ClientTelemetryCache.getLiveRates(pos, data);
-        int dataSig = java.util.Objects.hash(computeDataSignature(data), recipeEta, rates);
+        int dataSig = java.util.Objects.hash(computeDataSignature(data), machineName, eta, recipeEta, rates);
         int configSig = computeConfigSignature();
         if (cachedPinnedLines != null
                 && pos != null && pos.equals(cachedPinnedLinesPos)
@@ -393,11 +415,16 @@ public class TelemetryHudRenderer {
         return lines.size() > 1 ? lines : List.of();
     }
 
-    private static void addRecipeLine(List<HudLine> lines, TelemetryData data, long etaSeconds) {
-        if (data.recipeData() == null || !data.recipeData().hasProgress()) return;
+    static void addRecipeLine(List<HudLine> lines, TelemetryData data, long etaSeconds) {
+        HudLine line = recipeLine(data, etaSeconds);
+        if (line != null) lines.add(line);
+    }
+
+    static HudLine recipeLine(TelemetryData data, long etaSeconds) {
+        if (data.recipeData() == null || !data.recipeData().hasProgress()) return null;
         Component text = Component.translatable("machinemetrics.metrics.recipe_progress")
                 .append(": " + MetricResolver.formatRecipeProgress(data.recipeData(), etaSeconds));
-        lines.add(new HudLine(text, MetricResolver.getRecipeColor(data)));
+        return new HudLine(text, MetricResolver.getRecipeColor(data));
     }
 
     public static List<HudLine> buildHudLines(String machineName, TelemetryData data) {
@@ -414,29 +441,41 @@ public class TelemetryHudRenderer {
 
     public static List<HudLine> buildHudLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta,
                                              long recipeEta, ClientTelemetryCache.LiveRates rates) {
+        boolean compact = ClientConfig.COMPACT_MODE != null && ClientConfig.COMPACT_MODE.get();
         List<HudLine> lines = new ArrayList<>(buildMetricLines(machineName, data, cachedEta, recipeEta));
+        addNetChangeLine(lines, data, rates, compact);
+        return lines;
+    }
+
+    static void addNetChangeLine(List<HudLine> lines, TelemetryData data, ClientTelemetryCache.LiveRates rates, boolean compact) {
+        Component text = netChangeComponent(data, rates, compact);
+        if (text != null) lines.add(new HudLine(text, 0xDDDDDD));
+    }
+
+    private static Component netChangeComponent(TelemetryData data, ClientTelemetryCache.LiveRates rates, boolean compact) {
         List<String> changes = new ArrayList<>();
-        if (rates.itemsPerSecond() != null && !data.isItemsDisabledByServer()
+        if (showNetRate(rates.itemsPerSecond(), compact) && !data.isItemsDisabledByServer()
                 && (ClientConfig.SHOW_ITEMS_THROUGHPUT == null || ClientConfig.SHOW_ITEMS_THROUGHPUT.get())) {
             changes.add(formatSignedRate(rates.itemsPerSecond(), "items/s"));
         }
-        if (rates.fluidPerTick() != null && !data.isFluidsDisabledByServer()
+        if (showNetRate(rates.fluidPerTick(), compact) && !data.isFluidsDisabledByServer()
                 && (ClientConfig.SHOW_FLUIDS_THROUGHPUT == null || ClientConfig.SHOW_FLUIDS_THROUGHPUT.get())) {
             changes.add(formatSignedRate(rates.fluidPerTick(), "mB/t"));
         }
-        if (rates.energyPerTick() != null && !data.isEnergyDisabledByServer()
+        if (showNetRate(rates.energyPerTick(), compact) && !data.isEnergyDisabledByServer()
                 && (ClientConfig.SHOW_ENERGY_FE == null || ClientConfig.SHOW_ENERGY_FE.get())) {
             changes.add(formatSignedRate(rates.energyPerTick(), "FE/t"));
         }
-        if (!changes.isEmpty()) {
-            lines.add(new HudLine(Component.translatable("machinemetrics.metrics.net_change")
-                    .append(": " + String.join(" | ", changes)), 0xDDDDDD));
-        }
-        return lines;
+        return changes.isEmpty() ? null : Component.translatable("machinemetrics.metrics.net_change")
+                .append(": " + String.join(" | ", changes));
     }
 
     private static String formatSignedRate(float rate, String unit) {
         return (rate > 0 ? "+" : "") + MetricResolver.formatCompactNumber(rate) + " " + unit;
+    }
+
+    private static boolean showNetRate(Float rate, boolean compact) {
+        return rate != null && (!compact || Float.isFinite(rate) && Math.abs(rate) > 0.001f);
     }
 
     private static List<HudLine> buildMetricLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta, long recipeEta) {
@@ -444,14 +483,36 @@ public class TelemetryHudRenderer {
 
         boolean isCompact = ClientConfig.COMPACT_MODE != null && ClientConfig.COMPACT_MODE.get();
         if (isCompact) {
-            String template = ClientConfig.COMPACT_TEMPLATE != null ? ClientConfig.COMPACT_TEMPLATE.get() : "{name} | {speed} RPM {dir} | {stress}/{cap} SU ({load_pct}%) | {state}";
-            MetricResolver.EtaResult eta = cachedEta != null && cachedEta.hasEta() ? cachedEta : MetricResolver.calculateEta(
+            String template = ClientConfig.COMPACT_TEMPLATE != null ? ClientConfig.COMPACT_TEMPLATE.get() : MetricResolver.DEFAULT_COMPACT_TEMPLATE;
+            boolean adaptiveDefault = MetricResolver.DEFAULT_COMPACT_TEMPLATE.equals(template) || MetricResolver.LEGACY_COMPACT_TEMPLATE.equals(template);
+            boolean adaptive = adaptiveDefault || template.contains("{summary}");
+            MetricResolver.EtaResult eta = cachedEta != null && (adaptive || cachedEta.hasEta()) ? cachedEta : MetricResolver.calculateEta(
                     data.storageCurrent(),
                     data.storageMax(),
                     data.netRate(),
                     data.isStorageInfinite(),
                     data.isStorageDraining()
             );
+            int headerColor = ClientConfig.parseHexColor(ClientConfig.COLOR_HEADER, 0x00FFCC);
+            if (adaptive) {
+                Component summary = CompactHudSummary.build(data, eta);
+                MutableComponent resolved = Component.empty();
+                if (adaptiveDefault) {
+                    boolean showTitle = (ClientConfig.SHOW_MACHINE_TITLE == null || ClientConfig.SHOW_MACHINE_TITLE.get())
+                            && !((ClientConfig.AUTO_HIDE_TITLE_WITH_INFO_MODS == null || ClientConfig.AUTO_HIDE_TITLE_WITH_INFO_MODS.get()) && InfoHudDetector.isInfoHudPresent());
+                    if (showTitle) resolved.append(Component.literal(machineName != null ? machineName : Component.translatable("machinemetrics.hud.title").getString()));
+                    CompactHudSummary.append(resolved, summary);
+                } else {
+                    String[] parts = template.split(java.util.regex.Pattern.quote("{summary}"), -1);
+                    for (int i = 0; i < parts.length; i++) {
+                        resolved.append(MetricResolver.resolveTemplate(parts[i], machineName, data, eta));
+                        if (i < parts.length - 1) resolved.append(summary);
+                    }
+                }
+                if (!resolved.getString().isBlank()) lines.add(new HudLine(resolved, headerColor));
+                addRecipeLine(lines, data, recipeEta);
+                return lines;
+            }
             String resolved = MetricResolver.resolveTemplate(template, machineName, data, eta);
             if (data.hasStorage() && !template.contains("{storage}")) {
                 boolean showCap = ClientConfig.SHOW_STORAGE_CAPACITY == null || ClientConfig.SHOW_STORAGE_CAPACITY.get();
@@ -464,7 +525,6 @@ public class TelemetryHudRenderer {
                     resolved = resolved + " | " + MetricResolver.formatCompactEta(eta);
                 }
             }
-            int headerColor = ClientConfig.parseHexColor(ClientConfig.COLOR_HEADER, 0x00FFCC);
             lines.add(new HudLine(Component.literal(resolved), headerColor));
             addRecipeLine(lines, data, recipeEta);
             return lines;

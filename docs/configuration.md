@@ -1,6 +1,6 @@
 # Configuration Guide
 
-Machine Metrics splits configuration between client HUD options and server telemetry permissions.
+Choose what appears on your HUD in **Mods > Machine Metrics > Config**. Use the client config file for custom compact text, colors, and warning thresholds. These settings apply to your game; the server controls which readings it shares.
 
 ---
 
@@ -12,25 +12,20 @@ The client configuration screen is available from the loader's Mods menu:
 2. Select `Machine Metrics`.
 3. Click **Config**.
 
-The screen exposes the most frequently adjusted HUD and telemetry switches:
+Choose a tab to find the settings you want:
 
-| Control | Setting |
+| Tab | Settings |
 | :--- | :--- |
-| **Telemetry HUD** | Enable or disable the HUD overlay. |
-| **Machine title** | Show the targeted block or machine name. |
-| **Status badge** | Show the `OPTIMAL`, `STARVED`, `CLOGGED`, or `IDLE` status line. |
-| **Compact mode** | Render the HUD as a single compact line. |
-| **Compact numbers** | Abbreviate large values such as `1.2M`. |
-| **Items / Fluids / Chemicals** | Toggle the corresponding throughput metrics. |
-| **Energy / Speed / Network** | Toggle energy and Create kinetic metrics. |
-| **Storage / Time to full** | Toggle the storage bar and ETA line. |
-| **Targeted Face I/O / Redstone / ME Power** | Toggle those diagnostic lines. |
+| **Display** | HUD visibility, machine name, status badge, compact mode, number abbreviations such as `1.2M`, and Smart InfoHUD offset. |
+| **Resources** | Item, fluid, chemical, and energy rates; storage capacity; time to full or empty. |
+| **Machines** | Create speed and network stress, targeted face I/O, Redstone, and AE2 power. |
 
-Use **Position & Layout** to open the HUD position editor from the settings screen. Changes made in either screen are saved when the screen closes. The pause-menu **Machinemetrics HUD** button and `/mm hud position` continue to open the position editor directly.
+Switching tabs keeps your changes. Click **Done** to save and close the screen, or **Position & Layout** to move and resize the HUD. For custom text, see [Compact mode](#compact-mode-formatting).
 
 ## HUD Position Editor
 
 Configure HUD placement and presets directly in-game without editing config files:
+
 - **Mods menu**: Open `Machine Metrics` > **Config** and then click **Position & Layout**.
 - **Pause menu**: Open the pause menu (`ESC`) and click **Machinemetrics HUD** in the top-right corner.
 - **Command**: Run `/mm hud position`.
@@ -44,14 +39,14 @@ Configure HUD placement and presets directly in-game without editing config file
 | **Reset** | Click button | Resets offsets to defaults (`x: 10`, `y: 10`). |
 | **Block Name** | Click toggle | Toggles the targeted block name line on or off. |
 | **Preset** | Click button | Applies a layout preset. |
-| **Pin Target** | Press Key (`H`) | Pins or unpins the targeted machine telemetry overlay on screen. |
+| **Pin Target** | Press key (`P` by default) | Pins or unpins the targeted machine telemetry overlay on screen. |
 
-Advanced client options such as colors, warning thresholds, inspection-item gating, spyglass distance, and compact templates remain available in `config/machinemetrics-client.toml`. The in-game screen does not replace those TOML sections.
+The editor saves when you close it. Smart InfoHUD offset stays off while you drag the preview, then resumes in game.
 
 ### Presets
 
 - **Full Diagnostic**: Shows title, status badges, items, fluids, energy, and all installed mod metrics.
-- **Minimalist Bar**: Enables compact single-line mode.
+- **Minimalist Bar**: Enables compact mode with an adaptive summary. Recipe progress and net-change rows still appear when the target provides them.
 - **Create Only**: Shows rotational speed, direction, network stress, and headroom (requires Create).
 - **Chemicals Only**: Shows chemical throughput, chemical name, and container capacities (requires Mekanism).
 - **Energy Only**: Shows Forge Energy throughput (`FE/t`).
@@ -61,6 +56,12 @@ Advanced client options such as colors, warning thresholds, inspection-item gati
 ---
 
 ## Client Config (`config/machinemetrics-client.toml`)
+
+Open this file in your Minecraft instance's `config` folder for custom text, colors, warning thresholds, inspection tools, and spyglass distance. The file keeps short section labels; the options and examples are documented here.
+
+Close the in-game settings screen before editing the file. Save your edits, then run `/mm reload client` to apply them without restarting. This command works without OP or cheats, including in multiplayer. If the file cannot be read or parsed, the command reports an error and keeps the previous settings. Check `logs/latest.log`, fix the file, and run the command again.
+
+Edit keys inside their existing sections. Each TOML example below shows part of the file; adding a second `[hud]` or `[formatting]` section makes the file invalid.
 
 ### HUD Placement (`[hud]`)
 
@@ -77,6 +78,8 @@ Advanced client options such as colors, warning thresholds, inspection-item gati
   hudScale = 1.0
   # Move below or beside active Jade, WTHIT, or The One Probe tooltips
   smart_infohud_offset = true
+  # Background opacity (0 = transparent, 255 = opaque)
+  background_opacity = 144
   # Background and border colors in ARGB/RGB hex
   background_color = "#90000000"
   border_color = "#FF00FFCC"
@@ -96,30 +99,32 @@ Advanced client options such as colors, warning thresholds, inspection-item gati
 | `show_chemicals_throughput` | `true` | Shows Mekanism chemical throughput, chemical name, and tank fill/capacity. |
 | `show_speed` | `true` | Shows Create rotational speed (`RPM`). |
 | `show_rotation_direction` | `true` | Shows Create rotation direction (`CW ↻` or `CCW ↺`). |
-| `show_local_impact` | `false` | Shows local block kinetic stress draw. |
+| `show_local_impact` | `true` | Shows local block kinetic stress draw (`SU`). |
 | `show_network_stress` | `true` | Shows total network kinetic stress and capacity (`SU`). |
 | `show_headroom` | `true` | Shows remaining network kinetic capacity. |
 | `show_energy_fe` | `true` | Shows Forge Energy transfer rate (`FE/t`). |
 | `show_sides` | `true` | Shows directional per-face transfer rates when active. |
 | `show_ae2_power` | `true` | Shows AE2 network power rate and buffer fill percentage. |
 | `show_ae2_stability` | `true` | Shows AE2 grid stability state and brownout warnings. |
-| `auto_hide_ae2_channels_with_info_mods` | `true` | Hides AE2 channel count if Jade or WTHIT is installed. |
+| `auto_hide_ae2_channels_with_infohud` | `true` | Hides AE2 channel count when Jade, WAILA, WTHIT, or The One Probe provides it. |
 | `show_ae2_channels` | `true` | Shows AE2 node used and max channels. |
-| `ae2_power_unit` | `"AUTO"` | Power unit for AE2 metrics: `"AUTO"` (matches AE2 client button), `"AE"`, or `"FE"`. |
+| `ae2_power_unit` | `"AE"` | Power unit for AE2 metrics: `"AE"`, `"FE"`, or `"AUTO"` to follow the AE2 client button. |
 | `show_storage_capacity` | `true` | Shows container capacity progress bar. |
 | `show_time_to_full` | `true` | Shows estimated time until storage fills or empties (ETA). |
 | `show_targeted_face_io` | `true` | Shows targeted face directional I/O (`▶ [FACE] [I/O]`) and bottleneck diagnostics. |
+| `show_redstone` | `true` | Shows signal strength, repeater delay, comparator output, and crafter or copper bulb state. |
 
-Smart InfoHUD offset changes the rendered position while a tooltip overlaps the HUD. With scale below 1.0, a HUD anchored at a top corner moves to the 10-pixel top margin when it fits beside the active tooltip, with a 6-pixel gap. Saved offsets remain unchanged. The position editor shows the configured anchor and offsets, with sample telemetry when no machine data is available. It keeps automatic offsets off during dragging.
+Smart InfoHUD offset moves the HUD around overlapping Jade, WTHIT, or The One Probe tooltips when there is room. Your saved position stays the same. The position editor uses sample readings when no machine data is available.
 
-The net-change line compares stored amounts from consecutive polls. Positive values mean the buffer is filling; negative values mean it is draining. Items use items/s; fluids and energy use mB/t and FE/t at 20 ticks per second. The line waits for a second snapshot and resets after two seconds without data. Each block face keeps separate histories for local and server samples. Moving items between a machine's own slots can produce throughput while its net change stays at zero.
+The `Net change` row shows whether stored resources are increasing or decreasing. Its item, fluid, and energy values follow the matching metric toggles. See [Reading the numbers](data-flow.md#reading-the-numbers) for units and examples.
 
 ### Thresholds & Compact Settings (`[formatting]`)
 
 ```toml
 [formatting]
   compact_mode = false
-  compact_template = "{name} | {speed} RPM {dir} | {stress}/{cap} SU ({load_pct}%) | {state}"
+  compact_numbers = true
+  compact_template = "{name} | {summary}"
 
   # Storage capacity warning and critical percentage thresholds
   storage_warning_threshold = 80.0
@@ -129,6 +134,8 @@ The net-change line compares stored amounts from consecutive polls. Positive val
   eta_warning_threshold_seconds = 60
   eta_critical_threshold_seconds = 15
 ```
+
+Storage thresholds accept percentages from `0` to `100`. ETA thresholds accept seconds from `1` to `3600`.
 
 ### Storage Progress Bar & ETA Behavior
 
@@ -166,15 +173,24 @@ Control item gating requirements and extended spyglass reach:
 ```
 
 - **Inspection Gate**: When `requireInspectionItem = true`, the HUD only activates if the player holds an item matching `inspectionItemTags` in either the main hand or offhand. Otherwise, the client hides the HUD and stops sending telemetry requests.
-- **Spyglass Zoom**: When aiming with a Spyglass (`player.isScoping()`), client raycast reach dynamically extends up to `spyglassRaycastDistance` (default 32 blocks) with matching server distance tolerance to inspect distant or elevated machinery without scaffolding.
+- **Spyglass Zoom**: Look through a spyglass to inspect machines up to `spyglassRaycastDistance` blocks away (default 32). Server inspection limits still apply.
+
+### Block Outline (`[inWorldBoundingBox]`)
+
+```toml
+[inWorldBoundingBox]
+  enableInWorldBoundingBox = true
+```
+
+Colors the selected block's outline to match its machine status. Set `enableInWorldBoundingBox` to `false` to use the normal outline.
 
 ### Pinned Target Watchlist
 
-- **Hotkey**: Press `H` (configurable under Controls > Machine Metrics > Pin/Freeze Target Telemetry) while targeting a block to pin its telemetry.
-- **Dual-Overlay Stacking**: Renders as an independent overlay framed with `pinned_border_color` (`#FFFFD700`) and a `[PINNED]` badge, stacked directly below the active crosshair hover HUD.
-- **Persistent Polling**: Refreshes the watchlist in one bounded packet at 4 Hz even when looking away or inspecting other blocks.
+- **Hotkey**: Press `P` by default while targeting a block to pin its telemetry. Check or change the binding under **Options > Controls > Machine Metrics > Pin/Freeze Target Telemetry**.
+- **Pinned panel**: Appears below the machine you are looking at, with a `[PINNED]` badge and `pinned_border_color` (`#FFFFD700`) border.
+- **Updates**: The watchlist refreshes four times a second while you look away or inspect other blocks.
 - **Multiple Machines**: Pin up to four machines. Press the pin key on a pinned machine to remove only that machine; press it while looking into empty space, or use `/mm pin clear`, to clear the watchlist. `/mm pin pos <x> <y> <z>` adds a loaded target without replacing existing pins.
-- **Watchlist HUD**: Two or more pins use compact rows with machine names, coordinates, and status. Active `STARVED`, `CLOGGED`, and `OVERLOADED` bottlenecks use bold text and an `!` marker. A single pin retains its detailed overlay.
+- **Watchlist HUD**: Two or more pins use compact rows with machine names, coordinates, and status. Active `STARVED`, `CLOGGED`, and `OVERLOADED` bottlenecks use bold text and an `!` marker. A single pin uses your current HUD layout.
 - **Server Limit**: `sync.max_pinned_targets` in `machinemetrics-server.toml` defaults to `4` (range `1-4`). The server enforces and sends this limit to clients. Lowering it retains the oldest pins. Existing distance, loaded-chunk, rate, and inspection restrictions still apply. Client-only installations use a four-machine limit.
 - **Auto-Unpin**: Automatically unpins if the block entity is broken/replaced, leaves chunk render distance, or the player changes dimensions.
 
@@ -215,34 +231,84 @@ Colors accept `#RRGGBB` or `#AARRGGBB` hex values:
   color_io_input = "#4FC3F7"
   color_io_output = "#FFA726"
   color_io_bidirectional = "#CE93D8"
+
+  # Redstone signal and circuit state
+  color_redstone_active = "#FF2222"
+  color_redstone_idle = "#882222"
+  color_redstone_locked = "#FFAA00"
 ```
+
+The first group controls metric text colors. `energyPositiveColor`, `energyNegativeColor`, and `energyNeutralColor` distinguish energy gain, loss, and zero change. `ae2BrownoutColor` marks brownout warnings. Storage and ETA colors follow the thresholds above; `state*Color` controls machine status labels. The `color_io_*` keys color input, output, and bidirectional badges. Redstone uses separate colors for active, idle, and locked circuits.
 
 ---
 
 ## Compact Mode (`[formatting]`)
 
-Single-line mode renders all active metrics as one continuous line formatted with `compact_template`:
+Turn on **Compact mode** under **Mods > Machine Metrics > Config > Display**, or choose the **Minimalist Bar** preset in the position editor. It is off by default.
+
+The default layout shows the machine name, up to two readings, and any active warning. The readings depend on the target and your enabled metrics:
+
+| Target | Preferred readings |
+| :--- | :--- |
+| Create | RPM with rotation direction, then network stress and load percentage. |
+| AE2 | Power drain and energy buffer fill. |
+| Redstone | Signal strength, delay, mode, or circuit state for that block. |
+| Other machines and storage | Energy rate, storage fill and time to full or empty, then chemical, fluid, or item rate. |
+
+Zero rates and unavailable readings disappear, so you may see fewer than two metrics. A hidden reading is not automatically replaced. Empty storage, zero stress with a known capacity, and zero redstone signal can still appear.
+
+Keep **Status badge** on to see warnings such as `STARVED`, `CLOGGED`, and `OVERLOADED`. The summary hides normal labels such as `IDLE`, `OPTIMAL`, `STABLE`, and `CREATIVE`. Metric toggles, colors, and server permissions still apply.
+
+Recipe progress and `Net change` stay on separate rows when available. Compact mode hides zero net-change values. Turn compact mode off to return to the detailed HUD.
+
+### Custom text
+
+1. Close the in-game settings screen.
+2. Open `config/machinemetrics-client.toml` in your Minecraft instance.
+3. Find the existing `[formatting]` section and edit these values:
+
+    ```toml
+    [formatting]
+      compact_mode = true
+      compact_numbers = true
+      compact_template = "{name} | {summary}"
+    ```
+
+4. Save the file and run `/mm reload client` in game. `/machinemetrics reload client` also works. No OP, cheats, or game restart are required.
+
+`{name}` inserts the machine name; `{summary}` chooses the readings for the target. Add your own labels around them by changing the same `compact_template` line:
 
 ```toml
-[formatting]
-  compact_mode = false
-  compact_template = "{name} | {speed} RPM {dir} | {stress}/{cap} SU ({load_pct}%) | {state}"
+compact_template = "Machine: {name} | {summary}"
 ```
 
-When targeting a storage container with `compact_mode = true`, the HUD compresses capacity and ETA into an icon summary (`📦 42% | ⏳ 2m 40s`) instead of rendering the multi-character bar.
+Text outside the placeholders appears as written. `compact_numbers` controls abbreviations such as `1.2M`. Changes to `compact_template` affect compact mode only.
+
+The default template respects **Machine title** and automatic title hiding when another tooltip mod provides the name. In a custom template, `{name}` always inserts the name; remove it if you want a summary without a title.
+
+For a fixed Create layout, replace the template with:
+
+```toml
+compact_template = "Create: {name} | {speed} RPM {dir} | {stress}/{cap} SU ({load_pct}%) | {state}"
+```
+
+Explicit placeholders such as `{speed}` and `{state}` keep their existing behavior, including zero values and normal status labels. `{summary}` hides those values as described above. Templates without `{summary}` can also append storage and ETA when those settings are enabled.
+
+If you used the old default, `{name} | {speed} RPM {dir} | {stress}/{cap} SU ({load_pct}%) | {state}`, it now displays the adaptive summary automatically. The saved text stays the same. The `Create: ` prefix in the example above makes it a custom template and keeps the fixed layout.
 
 ### Template Placeholders
 
 | Placeholder | Output | Example |
 | :--- | :--- | :--- |
 | `{name}` | Target block name | `Crushing Wheel`, `Electric Furnace` |
+| `{summary}` | Up to two relevant metrics and any existing warning | `128.0 RPM CW ↻ \| 2.0k/8.0k SU (25%)` |
 | `{speed}` | Rotational speed (RPM) | `128.0` |
 | `{dir}` | Rotation direction | `CW ↻`, `CCW ↺`, `—` |
 | `{stress}` | Kinetic stress draw | `8.2k`, `65.5k` |
 | `{cap}` | Network kinetic capacity | `65.5k`, `1.2M` |
 | `{headroom}` | Remaining kinetic capacity | `+57.3k`, `0` |
-| `{load_pct}` | Network stress percentage | `12%`, `100%` |
-| `{state}` | Bottleneck state badge with color code | `§aOPTIMAL`, `§cOVERLOADED`, `§7IDLE` |
+| `{load_pct}` | Network stress percentage; add `%` after the placeholder | `12`, `100` |
+| `{state}` | Colored bottleneck status or recipe-stall reason | `OPTIMAL`, `OVERLOADED`, `Output Full` |
 | `{items}` | Item transfer rate | `12.5 /s`, `0.0 /s` |
 | `{fluids}` | Fluid transfer rate, prefixed with fluid name on tanks | `250.0 mB/s`, `Water 250.0 mB/s` |
 | `{fluid_name}` | Fluid display name (empty tank shows `—`) | `Water`, `Lava`, `—` |
@@ -264,9 +330,11 @@ When targeting a storage container with `compact_mode = true`, the HUD compresse
 
 ---
 
-## Server Config (`config/machinemetrics-server.toml`)
+## Server Config (`machinemetrics-server.toml`)
 
-Servers control which telemetry data is sampled and transmitted to connected clients:
+For server owners and modpack authors: these settings control which readings the server shares, inspection range, request limits, and the pin limit. Forge and NeoForge normally store this file in the world's `serverconfig` folder.
+
+After editing the active file, an operator can run `/mm reload` (permission level 2). In singleplayer, this reloads both server and client settings. On a dedicated server, players reload their own HUD settings with `/mm reload client`.
 
 ```toml
 [features]
@@ -284,6 +352,8 @@ Servers control which telemetry data is sampled and transmitted to connected cli
   allow_side_metrics_telemetry = true
   # Send AE2 grid power, subnets, and stability states to clients
   allow_ae2_telemetry = true
+  # Send Redstone and vanilla automation metrics to clients
+  allow_redstone_telemetry = true
 
 [debug]
   # Log telemetry queries and payloads to server console
@@ -296,6 +366,8 @@ Servers control which telemetry data is sampled and transmitted to connected cli
   max_request_range = 12.0
   # Max telemetry requests processed per player per second (0 = unlimited, range: 0 to 200)
   max_requests_per_second = 20
+  # Machines in each player's watchlist (range: 1 to 4)
+  max_pinned_targets = 4
   # Max distance (blocks) for pinned-target polling; the tighter of this and max_request_range applies
   max_pinned_distance = 12.0
   # Allow polling pinned targets in unloaded chunks (false prevents remote chunk loading)
@@ -304,16 +376,18 @@ Servers control which telemetry data is sampled and transmitted to connected cli
 
 ### Request Validation
 
-The server validates every telemetry request before sampling:
-- **Range check**: requests for blocks farther than `max_request_range` from the player are ignored. Pinned-target polling is additionally capped by `max_pinned_distance` and does not benefit from the spyglass range extension.
-- **Loaded check**: requests for unloaded positions are ignored. A pinned request only forces its chunk to load when `allow_pinned_in_unloaded_chunks` is explicitly enabled.
-- **Rate limit**: each player is limited to `max_requests_per_second` per one-second window, applied before capability sampling.
-- **Cache scope**: server-side delta caching is keyed per `(player, dimension, block position, face)`.
-- **Delta heartbeat**: the server fingerprints each sampled state. Unchanged machines receive a compact heartbeat (a one-byte marker plus the target position) that refreshes the client cache instead of a full telemetry payload; a full payload is still resent periodically and whenever the fingerprint or significant values change.
+The server limits which machines players can inspect:
+
+- **Range**: `max_request_range` limits normal inspection. Pinned machines also use `max_pinned_distance`; the smaller limit applies, even with a spyglass.
+- **Loaded chunks**: pinned machines in unloaded chunks are ignored unless `allow_pinned_in_unloaded_chunks` is enabled.
+- **Request rate**: `max_requests_per_second` limits each player's requests within one second. A value of `0` removes this limit.
 
 ### Behavior when disabled
 
 When a metric is disabled on the server:
-- The server stops sampling capability deltas for that metric to save tick time.
-- The client HUD displays `[Disabled by the server]` in place of values.
-- Mod-specific metrics (Create, Mekanism, AE2) require the corresponding mod installed on both server and client.
+
+- The server stops collecting that metric.
+- The detailed HUD displays `[Disabled by the server]` where supported. The adaptive compact summary omits the reading.
+- Client settings cannot re-enable a reading the server has disabled.
+
+Mod-specific readings such as Create, Mekanism, and AE2 need the corresponding mod on both sides for server-supplied data.

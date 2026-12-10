@@ -4,6 +4,8 @@ import com.alikuxac.machinemetrics.client.HudPositionScreen;
 import com.alikuxac.machinemetrics.client.KeyBindings;
 import com.alikuxac.machinemetrics.client.MetricResolver;
 import com.alikuxac.machinemetrics.client.PinnedTargetManager;
+import com.alikuxac.machinemetrics.client.TelemetryHudRenderer;
+import com.alikuxac.machinemetrics.platform.config.ConfigReload;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -15,8 +17,12 @@ import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class MachineMetricsClientCommands {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(MachineMetricsClientCommands.class);
 
     private MachineMetricsClientCommands() {
     }
@@ -28,6 +34,8 @@ public final class MachineMetricsClientCommands {
 
     private static LiteralArgumentBuilder<CommandSourceStack> root(String name) {
         return Commands.literal(name)
+                .then(Commands.literal("reload")
+                        .then(Commands.literal("client").executes(MachineMetricsClientCommands::reloadClient)))
                 .then(Commands.literal("hud")
                         .then(Commands.literal("toggle").executes(MachineMetricsClientCommands::hudToggle))
                         .then(Commands.literal("position").executes(MachineMetricsClientCommands::hudPosition)))
@@ -38,6 +46,25 @@ public final class MachineMetricsClientCommands {
                                         .then(Commands.argument("y", IntegerArgumentType.integer())
                                                 .then(Commands.argument("z", IntegerArgumentType.integer())
                                                         .executes(MachineMetricsClientCommands::pinPos))))));
+    }
+
+    private static int reloadClient(CommandContext<CommandSourceStack> ctx) {
+        try {
+            ConfigReload.reloadClient();
+            TelemetryHudRenderer.invalidateLineCache();
+        } catch (RuntimeException e) {
+            LOGGER.error("Failed to reload Machine Metrics client configuration", e);
+            ctx.getSource().sendFailure(Component.translatable("machinemetrics.command.reload.failed"));
+            return 0;
+        }
+        Component message = Component.translatable("machinemetrics.command.reload.client.success")
+                .withStyle(ChatFormatting.GREEN);
+        if (Minecraft.getInstance().player != null) {
+            Minecraft.getInstance().player.displayClientMessage(message, false);
+        } else {
+            ctx.getSource().sendSuccess(() -> message, false);
+        }
+        return 1;
     }
 
     private static int hudToggle(CommandContext<CommandSourceStack> ctx) {

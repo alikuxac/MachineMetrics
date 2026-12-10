@@ -39,8 +39,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class MachineMetricsCommands {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(MachineMetricsCommands.class);
 
     private static final SimpleCommandExceptionType ERROR_NO_TARGET =
             new SimpleCommandExceptionType(Component.translatable("machinemetrics.command.error.no_target"));
@@ -245,8 +249,14 @@ public final class MachineMetricsCommands {
     }
 
     private static int reload(CommandContext<CommandSourceStack> ctx) {
-        ConfigReload.reloadServer();
-        ConfigReload.reloadClient();
+        try {
+            ConfigReload.reloadServer();
+            ConfigReload.reloadClient();
+        } catch (RuntimeException e) {
+            LOGGER.error("Failed to reload Machine Metrics configuration", e);
+            ctx.getSource().sendFailure(Component.translatable("machinemetrics.command.reload.failed"));
+            return 0;
+        }
         ctx.getSource().sendSuccess(() -> Component.translatable("machinemetrics.command.reload.success")
                 .withStyle(ChatFormatting.GREEN), true);
         return 1;

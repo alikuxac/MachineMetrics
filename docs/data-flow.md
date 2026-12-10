@@ -53,15 +53,27 @@ Recipe progress and its estimated finish time appear on supported Mekanism, Ther
 
 When a supported machine reports a specific problem, the HUD can show `Output Full`, `Low Power`, or `Missing Input`.
 
+## Compact mode
+
+Turn on **Compact mode** under **Mods > Machine Metrics > Config > Display** to show up to two readings in the main HUD row. Create targets favor speed and network stress; AE2 targets favor power drain and buffer fill. Other targets show the enabled resource and storage readings.
+
+The summary hides zero rates, unavailable readings, and normal status labels. Empty storage and zero redstone signal can still appear. Warnings such as `STARVED`, `CLOGGED`, and `OVERLOADED` stay visible when **Status badge** is on.
+
+Recipe progress and `Net change` keep their own rows when available. In compact mode, zero net-change values are hidden. Turn compact mode off to see the detailed readings again.
+
+To add your own labels or choose explicit readings, edit `compact_template` in `config/machinemetrics-client.toml`, save it, and run `/mm reload client`. This works without OP or cheats. See [Compact mode formatting](configuration.md#compact-mode-formatting) for examples.
+
 ## Watching pinned machines
 
-Use the pin key listed under **Options > Controls > Machine Metrics** while looking at a machine. One pin keeps its detailed panel on screen. Two or more pins show a compact watchlist with machine names, positions, and statuses.
+Use the pin key listed under **Options > Controls > Machine Metrics** while looking at a machine. One pin keeps a panel in your current HUD layout on screen. Two or more pins show a compact watchlist with machine names, positions, and statuses.
 
 You can pin up to four machines by default; the server can lower this limit. Pins keep updating when you look away, within the server's inspection range.
 
 Press the pin key on a pinned machine to remove it. Press it while looking into empty space, or run `/mm pin clear`, to clear all pins. A pin is also removed when its block is broken or replaced, goes beyond render distance, or you change dimensions.
 
 ## Moving and resizing the HUD
+
+Open **Mods > Machine Metrics > Config** to choose display settings in the **Display**, **Resources**, and **Machines** tabs. Switching tabs keeps your changes; click **Done** to save and close the screen.
 
 Open the pause menu and select **Machinemetrics HUD**, or run `/mm hud position`. Drag the preview to move the HUD, and use the scale control to resize it. The editor shows sample readings when no machine data is available.
 

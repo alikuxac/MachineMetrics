@@ -39,7 +39,22 @@ dependencies {
     compileOnly project(':common')
     compileOnly "mekanism:Mekanism:${rootProject.mekanism_version}:api"
     compileOnly "org.appliedenergistics:appliedenergistics2:${rootProject.ae2_version}:api"
+    testImplementation 'org.mockito:mockito-core:5.14.2'
 }
+
+sourceSets.test {
+    compileClasspath += sourceSets.main.compileClasspath
+    runtimeClasspath += sourceSets.main.compileClasspath
+}
+
+tasks.register('configReloadTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.forge.platform.ForgeConfigReloadTest'
+}
+
+tasks.named('check') { dependsOn 'configReloadTest' }
 
 tasks.named('jar', Jar) {
     archiveFileName = "${rootProject.mod_id}-${rootProject.mod_version}+mc${rootProject.minecraft_version}-forge.jar"

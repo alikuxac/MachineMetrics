@@ -26,7 +26,7 @@ public class MachinemetricsNeoForge {
 
     public MachinemetricsNeoForge(IEventBus modEventBus, ModContainer modContainer) {
         NeoForgeConfigFactory.install();
-        NeoForgeConfigReload.install();
+        NeoForgeConfigReload.install(modEventBus, modContainer);
         NeoForgeStorageLookup.install();
         NeoForgeNetworkPlatform.install();
         NetworkPlatform.setRegistrationHook(NetworkHandler::register);
