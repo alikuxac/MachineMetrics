@@ -21,13 +21,28 @@ Tier 2 applies automatically to any block exposing item, fluid, or energy capabi
 | Mod | Namespace | Adapter | Detection Gate |
 | :--- | :--- | :--- | :--- |
 | **Applied Energistics 2** | `appeng` | `AE2NetworkInspector` | `appeng.api.networking.IGridNode` |
-| **Mekanism** | `mekanism` | `MekanismChemicalInspector`, `MekanismTransporterInspector` | `mekanism.api.chemical.IChemicalHandler` |
+| **Mekanism** | `mekanism` | `MekanismChemicalInspector`, `MekanismTransporterInspector`, `MekanismHeatInspector` | `mekanism.api.chemical.IChemicalHandler`, `mekanism.api.heat.IHeatHandler` |
+| **Mekanism Generators** | `mekanismgenerators` | `MekanismGeneratorsInspector` | Formed reactor/turbine multiblock |
 | **Create** | `create` | `CreateKineticInspector` | `com.simibubi.create.content.kinetics.base.KineticBlockEntity` |
 | **Functional Storage** | `functionalstorage` | `DrawerStorageAdapter` | `com.buuz135.functionalstorage.block.tile.ControllableDrawerTile` |
 | **Storage Drawers** | `storagedrawers` | `DrawerStorageAdapter` | `com.jaquadro.minecraft.storagedrawers.api.storage.IDrawerGroup` |
 | **Sophisticated Storage** | `sophisticatedstorage` | `SophisticatedStorageAdapter` | Namespace match |
 
 Tier 1 detection combines `CompatRegistry` namespace checks with reflective class checks. Adapters stay inert when their target mod is absent and introduce no compile-time dependencies.
+
+### Mekanism Generators readings
+
+The Generators adapter reads a casing, port, valve, or controller's formed multiblock. It uses cached reflective handles and reports native Mekanism units separately from Forge Energy:
+
+| Structure | Server readings | Client-only readings |
+| :--- | :--- | :--- |
+| Fission Reactor | Burning state and heat-capacitor temperature in K | Burning state |
+| Fusion Reactor | Burning state, plasma temperature in K, stored/capacity in J, passive generation in J/t | Burning state and plasma temperature in K |
+| Industrial Turbine | Producing state, stored/capacity in J, generation in J/t | Rotation activity |
+
+Unformed structures omit generator telemetry. Client-only Fusion and Turbine readings require the multiblock's rendering master tile (the controller for Fusion); other casings omit these readings because their local state is not synchronized. Fission activity is synchronized to all formed casings and ports. Client-only inspection also omits buffers, production rates, and fission temperature because Mekanism's world update packets do not synchronize those values; it does not display their default zero values as measurements. The server's energy permission and the client's energy display setting also apply to these readings.
+
+The accessors are verified against Mekanism `v1.21.1-10.7.9.72`: [FissionReactorMultiblockData](https://github.com/mekanism/Mekanism/blob/v1.21.1-10.7.9.72/src/generators/java/mekanism/generators/common/content/fission/FissionReactorMultiblockData.java), [FusionReactorMultiblockData](https://github.com/mekanism/Mekanism/blob/v1.21.1-10.7.9.72/src/generators/java/mekanism/generators/common/content/fusion/FusionReactorMultiblockData.java), and [TurbineMultiblockData](https://github.com/mekanism/Mekanism/blob/v1.21.1-10.7.9.72/src/generators/java/mekanism/generators/common/content/turbine/TurbineMultiblockData.java).
 
 ---
 

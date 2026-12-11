@@ -43,7 +43,7 @@ public final class GenericCompatInspector {
         String modId = namespace.toLowerCase(Locale.ROOT);
         boolean recognized = modId.equals(CompatRegistry.NAMESPACE_THERMAL)
                 || modId.startsWith("thermal_")
-                || modId.equals(CompatRegistry.NAMESPACE_MEKANISM)
+                || CompatRegistry.isMekanismNamespace(modId)
                 || modId.equals(CompatRegistry.NAMESPACE_GTCEU)
                 || modId.equals(CompatRegistry.NAMESPACE_GREGTECH);
         if (!recognized) {
@@ -200,7 +200,8 @@ public final class GenericCompatInspector {
                 Object stack = Reflect.invokeSafe(Reflect.findMethodHandle(slot.getClass(), fluid ? "getFluidStack" : "getItemStack"), slot);
                 boolean fits;
                 if (!fluid && stack instanceof ItemStack stored && output instanceof ItemStack result) {
-                    fits = stored.getCount() < stored.getMaxStackSize() && ItemStack.isSameItemSameComponents(stored, result);
+                    fits = stored.getCount() <= stored.getMaxStackSize() - result.getCount()
+                            && ItemStack.isSameItemSameComponents(stored, result);
                 } else if (fluid && stack != null && output != null) {
                     Long capacity = readLong(slot, "getCapacity");
                     Long stored = readLong(slot, "getStored");

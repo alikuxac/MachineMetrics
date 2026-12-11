@@ -5,6 +5,7 @@ import com.alikuxac.machinemetrics.compat.infohud.InfoHudDetector;
 import com.alikuxac.machinemetrics.config.ClientConfig;
 import com.alikuxac.machinemetrics.platform.config.Config;
 import com.alikuxac.machinemetrics.telemetry.RedstoneData;
+import com.alikuxac.machinemetrics.telemetry.GeneratorData;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -20,7 +21,9 @@ final class CompactHudSummary {
     static Component build(TelemetryData data, MetricResolver.EtaResult eta) {
         if (data == null) return Component.empty();
         List<Component> slots = new ArrayList<>();
-        if (data.hasKinetic() && !data.isKineticDisabledByServer()) {
+        if (data.generatorData() != null && !data.isEnergyDisabledByServer() && enabled(ClientConfig.SHOW_ENERGY_FE)) {
+            generator(slots, data.generatorData());
+        } else if (data.hasKinetic() && !data.isKineticDisabledByServer()) {
             kinetic(slots, data);
         } else if (data.hasAe2Network() && !data.isAe2DisabledByServer()) {
             ae2(slots, data);
@@ -33,6 +36,22 @@ final class CompactHudSummary {
         for (Component metric : slots.subList(0, Math.min(2, slots.size()))) append(summary, metric);
         append(summary, warning(data));
         return summary;
+    }
+
+    private static void generator(List<Component> slots, GeneratorData generator) {
+        int color = color(ClientConfig.COLOR_ENERGY_POSITIVE, 0x69F0AE);
+        if (generator.productionJoulesPerTick() >= 0) {
+            slots.add(generator.productionJoulesPerTick() > 0
+                    ? value(MetricResolver.formatCompactNumber(generator.productionJoulesPerTick()) + " J/t", color)
+                    : Component.empty());
+        }
+        if (generator.temperatureKelvin() >= 0) {
+            slots.add(value(MetricResolver.formatCompactNumber((float) generator.temperatureKelvin()) + " K", color));
+        }
+        if (generator.energyStoredJoules() >= 0 && generator.energyCapacityJoules() > 0) {
+            slots.add(value(MetricResolver.formatCompactNumber(generator.energyStoredJoules())
+                    + " / " + MetricResolver.formatCompactNumber(generator.energyCapacityJoules()) + " J", color));
+        }
     }
 
     private static void kinetic(List<Component> slots, TelemetryData d) {
@@ -125,7 +144,13 @@ final class CompactHudSummary {
                 slots.add(labeled("machinemetrics.metrics.redstone.output", rs.power() + " / 15", color));
             }
             case CRAFTER -> {
-                if (rs.crafting() || rs.powered()) slots.add(labeled("machinemetrics.metrics.crafter.status", rs.crafting() ? "Crafting" : "Triggered", color));
+                if (rs.craftingTicksRemaining() > 0) {
+                    slots.add(Component.translatable("machinemetrics.metrics.crafter.cooldown",
+                            rs.craftingProgressPercent(), rs.craftingTicksRemaining(), RedstoneData.CRAFTER_COOLDOWN_TICKS)
+                            .withColor(color));
+                } else if (rs.crafting() || rs.powered()) {
+                    slots.add(labeled("machinemetrics.metrics.crafter.status", rs.crafting() ? "Crafting" : "Triggered", color));
+                }
                 slots.add(labeled("machinemetrics.metrics.crafter.slots", rs.countOccupiedSlots() + " / " + (9 - rs.countDisabledSlots()), color));
             }
             case COPPER_BULB -> slots.add(labeled("machinemetrics.metrics.copper_bulb.state", rs.lit() ? "LIT (ON)" : "UNLIT (OFF)", color));

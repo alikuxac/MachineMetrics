@@ -184,3 +184,56 @@ tasks.register('configScreenTest', JavaExec) {
 }
 
 tasks.named('check') { dependsOn 'configScreenTest' }
+
+tasks.register('telemetryRuntimeTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.TelemetryRuntimeTest'
+}
+
+tasks.named('check') { dependsOn 'telemetryRuntimeTest' }
+
+tasks.register('vanillaRedstoneTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources-aka-client-extra.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.VanillaRedstoneTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+
+tasks.named('check') { dependsOn 'vanillaRedstoneTest' }
+
+tasks.register('mekanismGeneratorsInspectorTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.compat.MekanismGeneratorsInspectorTest'
+}
+
+tasks.named('check') { dependsOn 'mekanismGeneratorsInspectorTest' }
+
+tasks.register('generatorTelemetryTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources-aka-client-extra.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.GeneratorTelemetryTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+
+tasks.named('check') { dependsOn 'generatorTelemetryTest' }
+
+tasks.register('generatorPayloadTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.GeneratorPayloadTest'
+}
+
+tasks.named('check') { dependsOn 'generatorPayloadTest' }

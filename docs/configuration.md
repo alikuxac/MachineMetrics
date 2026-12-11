@@ -102,7 +102,7 @@ Edit keys inside their existing sections. Each TOML example below shows part of 
 | `show_local_impact` | `true` | Shows local block kinetic stress draw (`SU`). |
 | `show_network_stress` | `true` | Shows total network kinetic stress and capacity (`SU`). |
 | `show_headroom` | `true` | Shows remaining network kinetic capacity. |
-| `show_energy_fe` | `true` | Shows Forge Energy transfer rate (`FE/t`). |
+| `show_energy_fe` | `true` | Shows Forge Energy transfer rate (`FE/t`) and Mekanism generator details when available. |
 | `show_sides` | `true` | Shows directional per-face transfer rates when active. |
 | `show_ae2_power` | `true` | Shows AE2 network power rate and buffer fill percentage. |
 | `show_ae2_stability` | `true` | Shows AE2 grid stability state and brownout warnings. |
@@ -112,7 +112,7 @@ Edit keys inside their existing sections. Each TOML example below shows part of 
 | `show_storage_capacity` | `true` | Shows container capacity progress bar. |
 | `show_time_to_full` | `true` | Shows estimated time until storage fills or empties (ETA). |
 | `show_targeted_face_io` | `true` | Shows targeted face directional I/O (`▶ [FACE] [I/O]`) and bottleneck diagnostics. |
-| `show_redstone` | `true` | Shows signal strength, repeater delay, comparator output, and crafter or copper bulb state. |
+| `show_redstone` | `true` | Shows wire strength, repeater delay and lock state, comparator mode and output, Crafter slots/state/cooldown, and copper bulb state. The comparator's expected output is also shown. The server-provided Crafter cooldown lasts six game ticks (about 0.3 seconds at 20 TPS); client-only readings do not include it. |
 
 Smart InfoHUD offset moves the HUD around overlapping Jade, WTHIT, or The One Probe tooltips when there is room. Your saved position stays the same. The position editor uses sample readings when no machine data is available.
 
@@ -252,10 +252,13 @@ The default layout shows the machine name, up to two readings, and any active wa
 | :--- | :--- |
 | Create | RPM with rotation direction, then network stress and load percentage. |
 | AE2 | Power drain and energy buffer fill. |
-| Redstone | Signal strength, delay, mode, or circuit state for that block. |
+| Mekanism Generators | Up to two available readings, such as production (`J/t`), temperature (`K`), or stored/capacity energy (`J`). |
+| Redstone | Signal strength, delay, mode, circuit state, or an active Crafter cooldown. |
 | Other machines and storage | Energy rate, storage fill and time to full or empty, then chemical, fluid, or item rate. |
 
 Zero rates and unavailable readings disappear, so you may see fewer than two metrics. A hidden reading is not automatically replaced. Empty storage, zero stress with a known capacity, and zero redstone signal can still appear.
+
+The **Energy (FE)** setting also controls Mekanism Generators readings in compact mode. Those readings keep Mekanism's native `J`, `J/t`, and `K` units. See [Mekanism Generators](data-flow.md#mekanism-generators) for details and client-only limits. For a Crafter, an active cooldown appears as its completion percentage and ticks remaining. Client-only readings do not include the cooldown, so compact mode leaves that line out.
 
 Keep **Status badge** on to see warnings such as `STARVED`, `CLOGGED`, and `OVERLOADED`. The summary hides normal labels such as `IDLE`, `OPTIMAL`, `STABLE`, and `CREATIVE`. Metric toggles, colors, and server permissions still apply.
 

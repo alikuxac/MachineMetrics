@@ -11,6 +11,7 @@ import com.alikuxac.machinemetrics.config.ClientConfig;
 import com.alikuxac.machinemetrics.network.RequestTelemetryPayload;
 import com.alikuxac.machinemetrics.platform.Services.ClientSampler;
 import com.alikuxac.machinemetrics.telemetry.RedstoneData;
+import com.alikuxac.machinemetrics.telemetry.GeneratorData;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -132,6 +133,7 @@ public class TelemetryHudRenderer {
                 data.targetedThroughput(),
                 data.redstoneData(),
                 data.recipeData(),
+                data.generatorData(),
                 data.kineticStress(), data.kineticCapacity(), data.kineticBlockStress(), data.kineticDirection(),
                 data.fluidAmount(), data.fluidCapacity(), data.fluidName(),
                 data.chemicalAmount(), data.chemicalCapacity(), data.chemicalName(),
@@ -478,6 +480,26 @@ public class TelemetryHudRenderer {
         return rate != null && (!compact || Float.isFinite(rate) && Math.abs(rate) > 0.001f);
     }
 
+    private static void addGeneratorLines(List<HudLine> lines, TelemetryData data) {
+        GeneratorData generator = data.generatorData();
+        if (generator == null || data.isEnergyDisabledByServer()
+                || (ClientConfig.SHOW_ENERGY_FE != null && !ClientConfig.SHOW_ENERGY_FE.get())) return;
+        int color = ClientConfig.parseHexColor(ClientConfig.COLOR_ENERGY_POSITIVE, 0x69F0AE);
+        if (generator.productionJoulesPerTick() >= 0) {
+            lines.add(new HudLine(Component.translatable("machinemetrics.metrics.generator.production")
+                    .append(": " + MetricResolver.formatCompactNumber(generator.productionJoulesPerTick()) + " J/t"), color));
+        }
+        if (generator.temperatureKelvin() >= 0) {
+            lines.add(new HudLine(Component.translatable("machinemetrics.metrics.generator.temperature")
+                    .append(": " + MetricResolver.formatCompactNumber((float) generator.temperatureKelvin()) + " K"), color));
+        }
+        if (generator.energyStoredJoules() >= 0 && generator.energyCapacityJoules() > 0) {
+            lines.add(new HudLine(Component.translatable("machinemetrics.metrics.generator.energy")
+                    .append(": " + MetricResolver.formatCompactNumber(generator.energyStoredJoules())
+                            + " / " + MetricResolver.formatCompactNumber(generator.energyCapacityJoules()) + " J"), color));
+        }
+    }
+
     private static List<HudLine> buildMetricLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta, long recipeEta) {
         List<HudLine> lines = new ArrayList<>();
 
@@ -575,6 +597,11 @@ public class TelemetryHudRenderer {
                         case CREATIVE -> Component.translatable("machinemetrics.ae2.state.creative").withStyle(ChatFormatting.GOLD);
                         case STABLE -> Component.translatable("machinemetrics.ae2.state.stable").withStyle(ChatFormatting.GREEN);
                     };
+                } else if (data.generatorData() != null && !data.isEnergyDisabledByServer()
+                        && (ClientConfig.SHOW_ENERGY_FE == null || ClientConfig.SHOW_ENERGY_FE.get())) {
+                    stateComp = Component.translatable(data.generatorData().active()
+                            ? "machinemetrics.metrics.generator.active" : "machinemetrics.metrics.generator.inactive")
+                            .withStyle(data.generatorData().active() ? ChatFormatting.GREEN : ChatFormatting.GRAY);
                 } else if (data.bottleneckState() != null) {
                     if (!suppressZeroRates || data.bottleneckState() != TelemetryData.BottleneckState.IDLE) {
                         stateComp = MetricResolver.getMachineStateComponent(data);
@@ -605,6 +632,7 @@ public class TelemetryHudRenderer {
 
         Component disabledServerComp = Component.translatable("machinemetrics.metrics.disabled_by_server");
         addRecipeLine(lines, data, recipeEta);
+        addGeneratorLines(lines, data);
         int disabledColor = 0xFF6666;
 
         boolean isCreateInstalled = CreateKineticInspector.isCreateLoaded();
@@ -983,6 +1011,12 @@ public class TelemetryHudRenderer {
                         Component stateLine = Component.translatable("machinemetrics.metrics.crafter.status")
                                 .append(Component.literal(": " + statusStr));
                         lines.add(new HudLine(stateLine, rs.crafting() ? 0x55FF55 : (rs.powered() ? 0xFFFF55 : 0xAAAAAA)));
+
+                        if (rs.craftingTicksRemaining() > 0) {
+                            Component cooldownLine = Component.translatable("machinemetrics.metrics.crafter.cooldown",
+                                    rs.craftingProgressPercent(), rs.craftingTicksRemaining(), RedstoneData.CRAFTER_COOLDOWN_TICKS);
+                            lines.add(new HudLine(cooldownLine, 0x55FF55));
+                        }
 
                         int disabled = rs.countDisabledSlots();
                         int occupied = rs.countOccupiedSlots();

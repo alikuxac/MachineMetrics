@@ -43,6 +43,22 @@ The storage bar shows how full a container is. While it fills or drains, the HUD
 
 Recipe progress and its estimated finish time appear on supported Mekanism, Thermal, and GTCEu machines. The finish time shows `-` until there is enough progress to estimate it. It resets when the recipe restarts, pauses, or stalls.
 
+Redstone readings include wire strength; repeater delay, power and lock state; comparator mode and current output; Crafter slots and trigger state; and copper bulb power and light state. For a comparator, `Expected output` estimates the signal from its rear and side inputs. An adjacent container's fill level can supply the rear input when the container supports an analog signal.
+
+The HUD also reports the Crafter's disabled and filled slots. When Machine Metrics is installed on the server, it shows the six-game-tick crafting countdown after a successful craft as a percentage and remaining ticks. The countdown lasts about 0.3 seconds at 20 ticks per second, so the HUD may skip some intermediate percentages. Client-only readings do not include it.
+
+### Mekanism Generators
+
+When a Mekanism Generators multiblock is formed, look at one of its casing, port, valve, or controller blocks to see generator readings. Install Machine Metrics on the server for the full readings:
+
+| Structure | Readings |
+| :--- | :--- |
+| Fission Reactor | Active state and temperature in `K` |
+| Fusion Reactor | Active state, plasma temperature in `K`, stored/capacity in `J`, and generation in `J/t` |
+| Industrial Turbine | Active state, stored/capacity in `J`, and generation in `J/t` |
+
+These readings use Mekanism's units: joules (`J`), joules per tick (`J/t`), and kelvin (`K`). They are not converted to Forge Energy. With the mod installed only on your client, the HUD can show Fission activity, Fusion activity and temperature at its controller, or turbine rotation at its master block. Other values may be unavailable and are left blank rather than shown as zero. An unformed multiblock has no generator readings.
+
 | Status | Meaning or next step |
 | :--- | :--- |
 | `OPTIMAL` | The machine is active. |
@@ -52,6 +68,8 @@ Recipe progress and its estimated finish time appear on supported Mekanism, Ther
 | `IDLE` | No activity was detected in recent readings. |
 
 When a supported machine reports a specific problem, the HUD can show `Output Full`, `Low Power`, or `Missing Input`.
+
+For Thermal machines, `Output Full` accounts for the whole recipe result. For example, an output slot with 63 of 64 items cannot accept a recipe that produces two more items if no other output slot has room.
 
 ## Compact mode
 

@@ -19,6 +19,7 @@ public final class CompatRegistry {
 
     public static final String NAMESPACE_AE2 = "appeng";
     public static final String NAMESPACE_MEKANISM = "mekanism";
+    public static final String NAMESPACE_MEKANISM_GENERATORS = "mekanismgenerators";
     public static final String NAMESPACE_CREATE = "create";
     public static final String NAMESPACE_THERMAL = "thermal";
     public static final String NAMESPACE_GTCEU = "gtceu";
@@ -100,7 +101,11 @@ public final class CompatRegistry {
     }
 
     public static boolean isMekanismBlock(Level level, BlockPos pos) {
-        return NAMESPACE_MEKANISM.equals(namespaceOf(level, pos));
+        return isMekanismNamespace(namespaceOf(level, pos));
+    }
+
+    public static boolean isMekanismNamespace(String namespace) {
+        return NAMESPACE_MEKANISM.equals(namespace) || NAMESPACE_MEKANISM_GENERATORS.equals(namespace);
     }
 
     public static boolean isCreateBlock(Level level, BlockPos pos) {

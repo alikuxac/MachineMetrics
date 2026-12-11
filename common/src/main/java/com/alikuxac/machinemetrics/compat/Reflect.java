@@ -160,6 +160,13 @@ public final class Reflect {
                 }
             }
         }
+        for (String name : names) {
+            try {
+                Method method = clazz.getMethod(name, parameterTypes);
+                return MethodHandles.privateLookupIn(method.getDeclaringClass(), MethodHandles.lookup()).unreflect(method);
+            } catch (Throwable ignored) {
+            }
+        }
         return null;
     }
 

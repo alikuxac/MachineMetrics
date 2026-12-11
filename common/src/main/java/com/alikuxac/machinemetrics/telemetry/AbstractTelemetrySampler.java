@@ -5,6 +5,7 @@ import com.alikuxac.machinemetrics.compat.GenericCompatInspector;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismChemicalInspector;
+import com.alikuxac.machinemetrics.compat.mekanism.MekanismGeneratorsInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismHeatInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismTransporterInspector;
 import com.alikuxac.machinemetrics.compat.storage.DrawerStorageAdapter;
@@ -55,6 +56,7 @@ public abstract class AbstractTelemetrySampler {
     private static final Set<String> COMPAT_NAMESPACES = Set.of(
             CompatRegistry.NAMESPACE_AE2,
             CompatRegistry.NAMESPACE_MEKANISM,
+            CompatRegistry.NAMESPACE_MEKANISM_GENERATORS,
             CompatRegistry.NAMESPACE_CREATE,
             CompatRegistry.NAMESPACE_THERMAL,
             CompatRegistry.NAMESPACE_GTCEU,
@@ -331,24 +333,30 @@ public abstract class AbstractTelemetrySampler {
         }
 
         String namespace = CompatRegistry.namespaceOf(level, pos);
+        GeneratorData generatorData = allowEnergy && CompatRegistry.NAMESPACE_MEKANISM_GENERATORS.equals(namespace)
+                ? MekanismGeneratorsInspector.inspect(be, CompatRegistry.pathOf(level, pos)) : null;
+        if (generatorData != null) {
+            hasAnyCapability = true;
+            compatibilityActive = generatorData.active();
+        }
         RecipeData recipeData = null;
         if (CompatRegistry.NAMESPACE_THERMAL.equals(namespace)
                 || namespace.startsWith(CompatRegistry.NAMESPACE_THERMAL + "_")
-                || CompatRegistry.NAMESPACE_MEKANISM.equals(namespace)
+                || CompatRegistry.isMekanismNamespace(namespace)
                 || CompatRegistry.NAMESPACE_GTCEU.equals(namespace)
                 || CompatRegistry.NAMESPACE_GREGTECH.equals(namespace)) {
             String adapterId = CompatRegistry.NAMESPACE_THERMAL.equals(namespace)
                     || namespace.startsWith(CompatRegistry.NAMESPACE_THERMAL + "_") ? "thermal.series"
-                    : CompatRegistry.NAMESPACE_MEKANISM.equals(namespace) ? "mekanism.machine" : "gtceu";
+                    : CompatRegistry.isMekanismNamespace(namespace) ? "mekanism.machine" : "gtceu";
             GenericCompatInspector.Metrics modMetrics = CompatRegistry.runAdapter(
                     adapterId, () -> GenericCompatInspector.inspect(be, namespace), GenericCompatInspector.Metrics.EMPTY);
-            compatibilityActive = modMetrics.active();
+            compatibilityActive |= modMetrics.active();
             recipeData = modMetrics.recipeData();
             if (recipeData != null) hasAnyCapability = true;
             if (modMetrics.recognized() && (modMetrics.energyAvailable() || compatibilityActive)) {
                 hasAnyCapability = true;
             }
-            if (allowEnergy && !hasCompatEnergy && modMetrics.energyAvailable()) {
+            if (allowEnergy && generatorData == null && !hasCompatEnergy && modMetrics.energyAvailable()) {
                 currentEnergy = saturatingEnergyAdd(currentEnergy, modMetrics.energyStored());
                 maxEnergy = saturatingEnergyAdd(maxEnergy, modMetrics.energyCapacity());
                 hasCompatEnergy = true;
@@ -421,7 +429,7 @@ public abstract class AbstractTelemetrySampler {
             markInert(level, pos, now);
             return TelemetryData.empty();
         }
-        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && !hasCompatEnergy && !compatibilityActive && recipeData == null
+        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && !hasCompatEnergy && !compatibilityActive && recipeData == null && generatorData == null
                 && !hasKinetic && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
             markInert(level, pos, now);
             return TelemetryData.empty();
@@ -611,6 +619,8 @@ public abstract class AbstractTelemetrySampler {
             state = TelemetryData.BottleneckState.OVERLOADED;
         } else if (recipeData != null) {
             state = recipeData.bottleneckState();
+        } else if (generatorData != null) {
+            state = generatorData.active() ? TelemetryData.BottleneckState.OPTIMAL : TelemetryData.BottleneckState.IDLE;
         } else if (hasAe2Network && aeStabilityState == (byte) AE2NetworkInspector.AE2StabilityState.BROWNOUT.ordinal()) {
             state = TelemetryData.BottleneckState.STARVED;
         } else if (hasKinetic && Math.abs(kineticSpeed) > 0.001f) {
@@ -778,7 +788,7 @@ public abstract class AbstractTelemetrySampler {
                 targetedDiag.face(), targetedDiag.io(), targetedDiag.state(), targetedDiag.throughput(),
                 rsData, recipeData,
                 new TelemetryData.ResourceSnapshot(allowItems ? currentItems : -1L, allowEnergy ? currentEnergy : -1L, hitFace)
-        );
+        ).withGeneratorData(generatorData);
     }
 
     private static int saturatingEnergyAdd(int current, long additional) {

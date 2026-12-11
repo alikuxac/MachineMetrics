@@ -146,6 +146,17 @@ public final class RecipeTelemetryTest {
         machine.tanks.getFirst().stack.amount = 300;
         check(GenericCompatInspector.inspect(machine, "thermal").recipeData().stallReason() == RecipeData.StallReason.NONE,
                 "a compatible fluid tank with enough space must allow the recipe");
+
+        machine.tanks = List.of();
+        machine.curRecipe.fluids = List.of();
+        machine.curRecipe.items = List.of(new ItemStack(Items.IRON_INGOT, 2));
+        machine.outputs.getFirst().stack = new ItemStack(Items.IRON_INGOT, 63);
+        machine.outputs.get(1).stack = new ItemStack(Items.COPPER_INGOT);
+        check(GenericCompatInspector.inspect(machine, "thermal").recipeData().stallReason() == RecipeData.StallReason.OUTPUT_FULL,
+                "a matching item output needs room for the complete recipe output");
+        machine.outputs.getFirst().stack = new ItemStack(Items.IRON_INGOT, 62);
+        check(GenericCompatInspector.inspect(machine, "thermal").recipeData().stallReason() == RecipeData.StallReason.NONE,
+                "a matching item output with exactly enough space must allow the recipe");
     }
 
     private static final class ThermalMachine implements cofh.thermal.lib.util.recipes.IMachineInventory {

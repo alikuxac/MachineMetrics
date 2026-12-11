@@ -52,12 +52,47 @@ public record TelemetryData(
         float targetedThroughput,
         RedstoneData redstoneData,
         RecipeData recipeData,
-        ResourceSnapshot resourceSnapshot
+        ResourceSnapshot resourceSnapshot,
+        GeneratorData generatorData
 ) {
     public record ResourceSnapshot(long items, long energy, Direction face) {}
 
     public Direction sampledFace() {
         return resourceSnapshot != null ? resourceSnapshot.face() : targetedFace;
+    }
+
+    public TelemetryData(
+            float itemThroughput, boolean hasItems, float fluidThroughput, boolean hasFluids,
+            String fluidName, long fluidAmount, long fluidCapacity, float energyDelta, boolean hasEnergy,
+            float chemicalThroughput, boolean hasChemicals, String chemicalName, long chemicalAmount, long chemicalCapacity,
+            float kineticSpeed, float kineticStress, float kineticCapacity, float kineticBlockStress, boolean hasKinetic,
+            RotationDirection kineticDirection, BottleneckState bottleneckState, IntArrayList allSlotCounts,
+            IntArrayList allTankAmounts, float[] sideMetrics, short serverDisabledMask, boolean hasAe2Network,
+            float aePowerRate, float aePowerDrain, float aeSubnetDrain, int aeSubnetCount, double aeStoredPower,
+            double aeMaxPower, byte aeStabilityState, boolean aeIsCreative, int aeUsedChannels, int aeMaxChannels,
+            long storageCurrent, long storageMax, float netRate, byte logisticsFlags, Direction targetedFace,
+            DirectionalIo targetedIo, BottleneckState targetedState, float targetedThroughput,
+            RedstoneData redstoneData, RecipeData recipeData, ResourceSnapshot resourceSnapshot
+    ) {
+        this(itemThroughput, hasItems, fluidThroughput, hasFluids, fluidName, fluidAmount, fluidCapacity,
+                energyDelta, hasEnergy, chemicalThroughput, hasChemicals, chemicalName, chemicalAmount, chemicalCapacity,
+                kineticSpeed, kineticStress, kineticCapacity, kineticBlockStress, hasKinetic, kineticDirection,
+                bottleneckState, allSlotCounts, allTankAmounts, sideMetrics, serverDisabledMask, hasAe2Network,
+                aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount, aeStoredPower, aeMaxPower,
+                aeStabilityState, aeIsCreative, aeUsedChannels, aeMaxChannels, storageCurrent, storageMax,
+                netRate, logisticsFlags, targetedFace, targetedIo, targetedState, targetedThroughput,
+                redstoneData, recipeData, resourceSnapshot, null);
+    }
+
+    public TelemetryData withGeneratorData(GeneratorData generator) {
+        return new TelemetryData(itemThroughput, hasItems, fluidThroughput, hasFluids, fluidName, fluidAmount, fluidCapacity,
+                energyDelta, hasEnergy, chemicalThroughput, hasChemicals, chemicalName, chemicalAmount, chemicalCapacity,
+                kineticSpeed, kineticStress, kineticCapacity, kineticBlockStress, hasKinetic, kineticDirection,
+                bottleneckState, allSlotCounts, allTankAmounts, sideMetrics, serverDisabledMask, hasAe2Network,
+                aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount, aeStoredPower, aeMaxPower,
+                aeStabilityState, aeIsCreative, aeUsedChannels, aeMaxChannels, storageCurrent, storageMax,
+                netRate, logisticsFlags, targetedFace, targetedIo, targetedState, targetedThroughput,
+                redstoneData, recipeData, resourceSnapshot, generator);
     }
 
     public TelemetryData(
@@ -408,7 +443,7 @@ public record TelemetryData(
     }
 
     public boolean isEmpty() {
-        return !hasItems && !hasFluids && !hasEnergy && !hasChemicals && !hasKinetic && !hasAe2Network && !hasStorage() && !hasRedstone() && recipeData == null && serverDisabledMask == 0;
+        return !hasItems && !hasFluids && !hasEnergy && !hasChemicals && !hasKinetic && !hasAe2Network && !hasStorage() && !hasRedstone() && recipeData == null && generatorData == null && serverDisabledMask == 0;
     }
 
     public boolean hasRedstone() {
@@ -558,6 +593,7 @@ public record TelemetryData(
         hash = hashFloat(hash, targetedThroughput);
         hash = hashInt(hash, redstoneData != null ? redstoneData.hashCode() : 0);
         hash = hashInt(hash, recipeData != null ? recipeData.hashCode() : 0);
+        hash = hashInt(hash, generatorData != null ? generatorData.hashCode() : 0);
         return (byte) ((hash >>> 24) ^ (hash >>> 16) ^ (hash >>> 8) ^ hash);
     }
 
@@ -565,6 +601,7 @@ public record TelemetryData(
         if (other == null) return true;
         if (!java.util.Objects.equals(resourceSnapshot, other.resourceSnapshot)) return true;
         if (!java.util.Objects.equals(recipeData, other.recipeData)) return true;
+        if (!java.util.Objects.equals(generatorData, other.generatorData)) return true;
         if (this.serverDisabledMask != other.serverDisabledMask) return true;
         if (this.bottleneckState != other.bottleneckState) return true;
         if (this.kineticDirection != other.kineticDirection) return true;

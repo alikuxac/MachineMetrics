@@ -18,6 +18,8 @@ These commands run on your client. They work in singleplayer and multiplayer, in
 
 After editing your client config, save the file and run `/mm reload client`. If the file cannot be read or parsed, the command reports an error and keeps the previous settings. Fix the file and try again; `logs/latest.log` has the error details.
 
+On success, the command shows the translated confirmation message for your selected language.
+
 For custom text examples and supported placeholders, see [Compact mode](configuration.md#compact-mode-formatting).
 
 ---
@@ -47,3 +49,5 @@ On a dedicated server, `/mm reload` applies server settings. Each player uses `/
 | `/mm server ratelimit <ticks>` | Set the minimum interval between a player's telemetry requests, in ticks (`0` disables the interval). The value is runtime-only and resets on restart. |
 
 The tick interval works alongside `max_requests_per_second` in the active `machinemetrics-server.toml`. Both limits apply. See [Server config](configuration.md#server-config-machinemetrics-servertoml) for file location and settings.
+
+The active client count removes a client after more than five seconds without a telemetry poll.

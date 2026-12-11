@@ -11,6 +11,13 @@ public final class ReflectTest {
         check(read == Reflect.findMethodHandle(Subject.class, "read"), "method handles must be cached");
         check(((Integer) Reflect.invokeSafe(read, subject)) == 7, "the method handle must invoke the resolved method");
 
+        MethodHandle defaultMethod = Reflect.findMethodHandle(Subject.class, "readDefault");
+        check(defaultMethod != null, "the method lookup must resolve an inherited interface default");
+        check(defaultMethod == Reflect.findMethodHandle(Subject.class, "readDefault"),
+                "inherited interface default handles must be cached");
+        check(((Integer) Reflect.invokeSafe(defaultMethod, subject)) == 13,
+                "the inherited interface default must invoke on its implementing object");
+
         VarHandle value = Reflect.findFieldHandle(Subject.class, "value");
         check(value != null, "the field lookup must resolve a private field");
         check(value == Reflect.findFieldHandle(Subject.class, "value"), "field handles must be cached");
@@ -26,7 +33,11 @@ public final class ReflectTest {
         System.out.println("Reflect regression checks passed");
     }
 
-    private static final class Subject {
+    private interface DefaultMethod {
+        default int readDefault() { return 13; }
+    }
+
+    private static final class Subject implements DefaultMethod {
         private static String staticValue = "initial";
         private int value = 7;
 

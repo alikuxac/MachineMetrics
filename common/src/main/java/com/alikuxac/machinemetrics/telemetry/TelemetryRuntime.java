@@ -95,9 +95,8 @@ public final class TelemetryRuntime {
     }
 
     private static void prune(long now) {
-        if (ACTIVE_CLIENTS.size() > 64 || (now % 1000L) < 20L) {
-            ACTIVE_CLIENTS.entrySet().removeIf(entry -> now - entry.getValue() > ACTIVE_CLIENT_TIMEOUT_MS);
-            LAST_REQUEST_TIME.entrySet().removeIf(entry -> now - entry.getValue() > ACTIVE_CLIENT_TIMEOUT_MS);
-        }
+        ACTIVE_CLIENTS.entrySet().removeIf(entry -> now - entry.getValue() > ACTIVE_CLIENT_TIMEOUT_MS);
+        long requestRetentionMs = Math.max(ACTIVE_CLIENT_TIMEOUT_MS, getMinRequestIntervalTicks() * 50L);
+        LAST_REQUEST_TIME.entrySet().removeIf(entry -> now - entry.getValue() > requestRetentionMs);
     }
 }

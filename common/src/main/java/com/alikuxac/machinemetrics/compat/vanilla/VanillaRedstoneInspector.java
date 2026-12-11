@@ -3,9 +3,11 @@ package com.alikuxac.machinemetrics.compat.vanilla;
 import com.alikuxac.machinemetrics.telemetry.RedstoneData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ComparatorBlock;
 import net.minecraft.world.level.block.CopperBulbBlock;
 import net.minecraft.world.level.block.CrafterBlock;
@@ -17,6 +19,9 @@ import net.minecraft.world.level.block.entity.CrafterBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.ComparatorMode;
+import net.minecraft.world.phys.AABB;
+
+import java.util.List;
 
 public final class VanillaRedstoneInspector {
 
@@ -126,6 +131,7 @@ public final class VanillaRedstoneInspector {
             int disabledMask = 0;
             int occupiedMask = 0;
             int comparatorSignal = 0;
+            int craftingTicksRemaining = -1;
 
             if (be instanceof CrafterBlockEntity crafterBe) {
                 for (int slot = 0; slot < 9; slot++) {
@@ -138,6 +144,10 @@ public final class VanillaRedstoneInspector {
                     }
                 }
                 comparatorSignal = crafterBe.getRedstoneSignal();
+                if (level != null && !level.isClientSide()) {
+                    craftingTicksRemaining = crafterBe.saveWithoutMetadata(level.registryAccess())
+                            .getInt("crafting_ticks_remaining");
+                }
             }
 
             return new RedstoneData(
@@ -153,7 +163,8 @@ public final class VanillaRedstoneInspector {
                     0,
                     0,
                     disabledMask,
-                    occupiedMask
+                    occupiedMask,
+                    craftingTicksRemaining
             );
         }
 
@@ -182,27 +193,29 @@ public final class VanillaRedstoneInspector {
 
     public static int calculateRearInputSignal(Level level, BlockPos pos, Direction facing) {
         if (level == null || pos == null || facing == null) return 0;
-        Direction rearDir = facing.getOpposite();
-        BlockPos rearPos = pos.relative(rearDir);
+        BlockPos rearPos = pos.relative(facing);
         if (!level.isLoaded(rearPos)) return 0;
 
         BlockState rearState = level.getBlockState(rearPos);
-        int signal = 0;
+        int signal = level.getSignal(rearPos, facing);
+        if (signal < 15 && rearState.is(Blocks.REDSTONE_WIRE)) {
+            signal = Math.max(signal, rearState.getValue(RedStoneWireBlock.POWER));
+        }
 
         if (rearState.hasAnalogOutputSignal()) {
             signal = rearState.getAnalogOutputSignal(level, rearPos);
-        } else if (rearState.isRedstoneConductor(level, rearPos)) {
-            BlockPos farPos = rearPos.relative(rearDir);
+        } else if (signal < 15 && rearState.isRedstoneConductor(level, rearPos)) {
+            BlockPos farPos = rearPos.relative(facing);
             if (level.isLoaded(farPos)) {
                 BlockState farState = level.getBlockState(farPos);
+                List<ItemFrame> frames = level.getEntitiesOfClass(ItemFrame.class, new AABB(farPos),
+                        frame -> frame.getDirection() == facing);
+                int analogSignal = frames.size() == 1 ? frames.getFirst().getAnalogOutput() : -1;
                 if (farState.hasAnalogOutputSignal()) {
-                    signal = farState.getAnalogOutputSignal(level, farPos);
+                    analogSignal = Math.max(analogSignal, farState.getAnalogOutputSignal(level, farPos));
                 }
+                if (analogSignal >= 0) signal = analogSignal;
             }
-        }
-
-        if (signal == 0) {
-            signal = level.getSignal(rearPos, rearDir);
         }
 
         return Math.min(15, Math.max(0, signal));
@@ -216,8 +229,8 @@ public final class VanillaRedstoneInspector {
         BlockPos leftPos = pos.relative(leftDir);
         BlockPos rightPos = pos.relative(rightDir);
 
-        int leftSignal = level.isLoaded(leftPos) ? level.getSignal(leftPos, leftDir) : 0;
-        int rightSignal = level.isLoaded(rightPos) ? level.getSignal(rightPos, rightDir) : 0;
+        int leftSignal = level.isLoaded(leftPos) ? level.getControlInputSignal(leftPos, leftDir, false) : 0;
+        int rightSignal = level.isLoaded(rightPos) ? level.getControlInputSignal(rightPos, rightDir, false) : 0;
 
         return Math.min(15, Math.max(leftSignal, rightSignal));
     }

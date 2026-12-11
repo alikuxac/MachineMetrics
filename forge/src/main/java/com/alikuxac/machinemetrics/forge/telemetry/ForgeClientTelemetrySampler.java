@@ -6,6 +6,7 @@ import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector.AE2StabilityState;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismChemicalInspector;
+import com.alikuxac.machinemetrics.compat.mekanism.MekanismGeneratorsInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismTransporterInspector;
 import com.alikuxac.machinemetrics.compat.storage.DrawerStorageAdapter;
 import com.alikuxac.machinemetrics.compat.storage.SophisticatedStorageAdapter;
@@ -18,6 +19,7 @@ import com.alikuxac.machinemetrics.platform.storage.StorageAccess;
 import com.alikuxac.machinemetrics.storage.BlockCapacityReader;
 import com.alikuxac.machinemetrics.storage.BlockCapacityReader.StorageCapacity;
 import com.alikuxac.machinemetrics.telemetry.DirectionalCapabilityScanner;
+import com.alikuxac.machinemetrics.telemetry.GeneratorData;
 import com.alikuxac.machinemetrics.telemetry.RedstoneData;
 import com.alikuxac.machinemetrics.telemetry.RecipeData;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
@@ -330,6 +332,10 @@ public class ForgeClientTelemetrySampler {
 
         boolean hasChemicalStorage = hasChemicals && chemicalCapacity > 0;
         String namespace = CompatRegistry.namespaceOf(level, pos);
+        GeneratorData generatorData = (ServerConfig.ALLOW_ENERGY == null || ServerConfig.ALLOW_ENERGY.get())
+                && CompatRegistry.NAMESPACE_MEKANISM_GENERATORS.equals(namespace)
+                ? MekanismGeneratorsInspector.inspect(be, CompatRegistry.pathOf(level, pos), true) : null;
+        if (generatorData != null) hasAnyCapability = true;
         RecipeData recipeData = CompatRegistry.runAdapter("machine.recipe." + namespace,
                 () -> GenericCompatInspector.inspect(be, namespace).recipeData(), null);
         if (recipeData != null) hasAnyCapability = true;
@@ -337,7 +343,7 @@ public class ForgeClientTelemetrySampler {
         if (!hasAnyCapability && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage) {
             return TelemetryData.empty();
         }
-        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && recipeData == null && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
+        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && recipeData == null && generatorData == null && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
             return TelemetryData.empty();
         }
 
@@ -475,6 +481,8 @@ public class ForgeClientTelemetrySampler {
             state = TelemetryData.BottleneckState.OVERLOADED;
         } else if (recipeData != null) {
             state = recipeData.bottleneckState();
+        } else if (generatorData != null) {
+            state = generatorData.active() ? TelemetryData.BottleneckState.OPTIMAL : TelemetryData.BottleneckState.IDLE;
         } else if (hasAe2Network && aeStabilityState == (byte) AE2StabilityState.BROWNOUT.ordinal()) {
             state = TelemetryData.BottleneckState.STARVED;
         } else if (hasKinetic && Math.abs(kineticSpeed) > 0.001f) {
@@ -645,7 +653,7 @@ public class ForgeClientTelemetrySampler {
                 targetedDiag.face(), targetedDiag.io(), targetedDiag.state(), targetedDiag.throughput(),
                 rsData, recipeData,
                 new TelemetryData.ResourceSnapshot(hasItems ? currentItems : -1L, hasEnergy ? currentEnergy : -1L, hitFace)
-        );
+        ).withGeneratorData(generatorData);
     }
 
     private static ItemStorage resolveItemHandler(Level level, BlockPos pos, Direction hitFace) {
