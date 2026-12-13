@@ -1,0 +1,103 @@
+package com.alikuxac.machinemetrics.compat;
+
+import com.alikuxac.machinemetrics.compat.oritech.OritechInspector;
+import net.minecraft.core.BlockPos;
+
+public final class OritechInspectorTest {
+    public static void main(String[] args) {
+        Machine machine = new Machine();
+        var server = OritechInspector.inspect(machine, false);
+        check(server.recognized() && server.active(), "Oritech machines must expose their public working state");
+        check(server.energyAvailable() && server.energyStored() == 4_000_000_000L
+                        && server.energyCapacity() == 8_000_000_000L,
+                "Oritech's long energy API must preserve buffers larger than signed-int FE capabilities");
+        check(server.recipeData() != null && server.recipeData().progress() == 25
+                        && server.recipeData().maxProgress() == 50,
+                "recipe ticks must include speed upgrades without truncating normalized getProgress() to zero");
+
+        var local = OritechInspector.inspect(machine, true);
+        check(local.recognized() && local.active() && !local.energyAvailable() && local.recipeData() == null,
+                "client-only Oritech must keep synced activity and omit GUI-only energy and recipe data");
+
+        machine.active = false;
+        check(!OritechInspector.inspect(machine, false).active(), "working state must follow the next public API reading");
+        machine.storage.fail = true;
+        var failedEnergy = OritechInspector.inspect(machine, false);
+        check(!failedEnergy.energyAvailable() && failedEnergy.recipeData() != null,
+                "a faulty energy backend must not discard independent recipe telemetry");
+        machine.storage.fail = false;
+        check(OritechInspector.inspect(machine, false).energyAvailable(),
+                "transient Oritech failures must recover without disabling support for the session");
+        machine.duration = 0;
+        check(OritechInspector.inspect(machine, false).recipeData() == null,
+                "idle dummy recipes must not invent progress");
+        machine.duration = 100;
+        machine.speed = Float.NaN;
+        check(OritechInspector.inspect(machine, false).recipeData() == null,
+                "invalid recipe duration multipliers must stay unavailable");
+        check(!OritechInspector.inspect(new Object(), false).recognized(),
+                "unrelated objects must not become Oritech machines");
+        check(!OritechInspector.inspect(null, false).recognized(), "missing Oritech block entities must stay unavailable");
+        check(!OritechInspector.inspect(new Addon(), false).recognized(),
+                "addons must not call their unsafe private cached-controller implementation");
+        machine.duration = 100;
+        machine.speed = 0.5f;
+        machine.active = true;
+        Addon addon = new Addon();
+        check(OritechInspector.resolveController(machine, pos -> null) == machine,
+                "machines must remain their own telemetry controller");
+        check(OritechInspector.resolveController(addon, pos -> machine) == machine,
+                "an addon must resolve its public controller position");
+        var addonServer = OritechInspector.inspectTarget(addon, pos -> machine, false);
+        check(addonServer.energyAvailable() && addonServer.recipeData() != null,
+                "server sampling through an addon must use its linked machine");
+        var addonClient = OritechInspector.inspectTarget(addon, pos -> machine, true);
+        check(addonClient.active() && !addonClient.energyAvailable() && addonClient.recipeData() == null,
+                "client addon sampling must honor Oritech's sync limits");
+        check(OritechInspector.resolveController(addon, pos -> null) == null,
+                "missing controllers must stay unavailable");
+        check(OritechInspector.resolveController(addon, pos -> addon) == null,
+                "self-linked addons must stay unavailable");
+        check(OritechInspector.resolveController(addon, pos -> new Object()) == null,
+                "wrong controller types must stay unavailable");
+        check(OritechInspector.resolveController(addon,
+                        pos -> { throw new IllegalStateException("unloaded controller"); }) == null,
+                "a failed controller lookup must not escape inspection");
+        System.out.println("Oritech public API compatibility checks passed");
+    }
+
+    public static final class Machine {
+        public int progress = 25;
+        private int duration = 100;
+        private float speed = 0.5f;
+        private boolean active = true;
+        private final Energy storage = new Energy();
+
+        public Energy getEnergyStorage() { return storage; }
+        public boolean isActivelyWorking() { return active; }
+        public int getRecipeDuration() { return duration; }
+        public float getSpeedMultiplier() { return speed; }
+        public float getProgress() { return progress / (duration * speed); }
+    }
+
+    public static final class Energy {
+        private boolean fail;
+
+        public long getAmount() {
+            if (fail) {
+                throw new ClassCastException("EnergyAcceptorAddonBlockEntity cannot be cast to MachineAddonController");
+            }
+            return 4_000_000_000L;
+        }
+        public long getCapacity() { return 8_000_000_000L; }
+    }
+
+    public static final class Addon {
+        public BlockPos getControllerPos() { return BlockPos.ZERO; }
+        private Object getCachedController() { throw new AssertionError("unsafe addon controller must never be called"); }
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

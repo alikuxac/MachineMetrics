@@ -8,6 +8,7 @@ import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismChemicalInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismGeneratorsInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismTransporterInspector;
+import com.alikuxac.machinemetrics.compat.oritech.OritechInspector;
 import com.alikuxac.machinemetrics.compat.storage.DrawerStorageAdapter;
 import com.alikuxac.machinemetrics.compat.storage.SophisticatedStorageAdapter;
 import com.alikuxac.machinemetrics.compat.vanilla.VanillaRedstoneInspector;
@@ -240,13 +241,17 @@ public class ForgeClientTelemetrySampler {
         }
         int[] fluidTanks = allTankAmounts.toIntArray();
 
-        EnergyStorage energyStorage = resolveEnergyStorage(level, pos, hitFace);
-        if (energyStorage != null) {
-            int maxCap = energyStorage.getMaxEnergyStored();
-            if (maxCap > 0) {
-                hasAnyCapability = true;
-                currentEnergy += energyStorage.getEnergyStored();
-                maxEnergy += maxCap;
+        String namespace = CompatRegistry.namespaceOf(level, pos);
+        boolean isOritechBlock = CompatRegistry.NAMESPACE_ORITECH.equals(namespace);
+        if (!isOritechBlock) {
+            EnergyStorage energyStorage = resolveEnergyStorage(level, pos, hitFace);
+            if (energyStorage != null) {
+                int maxCap = energyStorage.getMaxEnergyStored();
+                if (maxCap > 0) {
+                    hasAnyCapability = true;
+                    currentEnergy += energyStorage.getEnergyStored();
+                    maxEnergy += maxCap;
+                }
             }
         }
 
@@ -331,13 +336,24 @@ public class ForgeClientTelemetrySampler {
                 || CompatRegistry.isSophisticatedStorageBlock(level, pos);
 
         boolean hasChemicalStorage = hasChemicals && chemicalCapacity > 0;
-        String namespace = CompatRegistry.namespaceOf(level, pos);
         GeneratorData generatorData = (ServerConfig.ALLOW_ENERGY == null || ServerConfig.ALLOW_ENERGY.get())
                 && CompatRegistry.NAMESPACE_MEKANISM_GENERATORS.equals(namespace)
                 ? MekanismGeneratorsInspector.inspect(be, CompatRegistry.pathOf(level, pos), true) : null;
         if (generatorData != null) hasAnyCapability = true;
-        RecipeData recipeData = CompatRegistry.runAdapter("machine.recipe." + namespace,
-                () -> GenericCompatInspector.inspect(be, namespace).recipeData(), null);
+        boolean oritechActive = false;
+        RecipeData recipeData;
+        if (isOritechBlock) {
+            GenericCompatInspector.Metrics oritechMetrics = OritechInspector.inspectTarget(be,
+                    controllerPos -> level.isLoaded(controllerPos) ? level.getBlockEntity(controllerPos) : null,
+                    true);
+            oritechActive = oritechMetrics.active();
+            recipeData = oritechMetrics.recognized() && oritechActive
+                    ? new RecipeData(0, 0, true, RecipeData.StallReason.NONE) : null;
+            if (oritechMetrics.recognized() && oritechActive) hasAnyCapability = true;
+        } else {
+            recipeData = CompatRegistry.runAdapter("machine.recipe." + namespace,
+                    () -> GenericCompatInspector.inspect(be, namespace).recipeData(), null);
+        }
         if (recipeData != null) hasAnyCapability = true;
 
         if (!hasAnyCapability && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage) {
@@ -431,7 +447,8 @@ public class ForgeClientTelemetrySampler {
             itemThroughput = transporterOpt.get().throughputRate();
         }
 
-        boolean hasImmediateActivity = itemThroughput > 0.001f || fluidThroughput > 0.001f || Math.abs(energyDelta) > 0.1f;
+        boolean hasImmediateActivity = itemThroughput > 0.001f || fluidThroughput > 0.001f
+                || Math.abs(energyDelta) > 0.1f || oritechActive;
         if (hasImmediateActivity) {
             history.lastActiveTimeMs = now;
             history.lastItemTp = Math.max(history.lastItemTp, itemThroughput);

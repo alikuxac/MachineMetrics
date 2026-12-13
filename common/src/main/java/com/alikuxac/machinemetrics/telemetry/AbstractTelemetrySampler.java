@@ -8,6 +8,7 @@ import com.alikuxac.machinemetrics.compat.mekanism.MekanismChemicalInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismGeneratorsInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismHeatInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismTransporterInspector;
+import com.alikuxac.machinemetrics.compat.oritech.OritechInspector;
 import com.alikuxac.machinemetrics.compat.storage.DrawerStorageAdapter;
 import com.alikuxac.machinemetrics.compat.storage.SophisticatedStorageAdapter;
 import com.alikuxac.machinemetrics.compat.vanilla.VanillaRedstoneInspector;
@@ -57,6 +58,7 @@ public abstract class AbstractTelemetrySampler {
             CompatRegistry.NAMESPACE_AE2,
             CompatRegistry.NAMESPACE_MEKANISM,
             CompatRegistry.NAMESPACE_MEKANISM_GENERATORS,
+            CompatRegistry.NAMESPACE_ORITECH,
             CompatRegistry.NAMESPACE_CREATE,
             CompatRegistry.NAMESPACE_THERMAL,
             CompatRegistry.NAMESPACE_GTCEU,
@@ -319,7 +321,9 @@ public abstract class AbstractTelemetrySampler {
             }
         }
 
-        if (allowEnergy) {
+        String namespace = CompatRegistry.namespaceOf(level, pos);
+        boolean isOritechBlock = CompatRegistry.NAMESPACE_ORITECH.equals(namespace);
+        if (allowEnergy && !isOritechBlock) {
             EnergyStorage energyStorage = findEnergyStorage(level, pos, hitFace);
             if (energyStorage != null) {
                 int maxCap = energyStorage.getMaxEnergyStored();
@@ -332,7 +336,6 @@ public abstract class AbstractTelemetrySampler {
             }
         }
 
-        String namespace = CompatRegistry.namespaceOf(level, pos);
         GeneratorData generatorData = allowEnergy && CompatRegistry.NAMESPACE_MEKANISM_GENERATORS.equals(namespace)
                 ? MekanismGeneratorsInspector.inspect(be, CompatRegistry.pathOf(level, pos)) : null;
         if (generatorData != null) {
@@ -340,6 +343,22 @@ public abstract class AbstractTelemetrySampler {
             compatibilityActive = generatorData.active();
         }
         RecipeData recipeData = null;
+        if (isOritechBlock) {
+            GenericCompatInspector.Metrics oritechMetrics = OritechInspector.inspectTarget(be,
+                    controllerPos -> level.isLoaded(controllerPos) ? level.getBlockEntity(controllerPos) : null,
+                    false);
+            compatibilityActive |= oritechMetrics.active();
+            recipeData = oritechMetrics.recipeData();
+            if (oritechMetrics.recognized() && (oritechMetrics.energyAvailable()
+                    || oritechMetrics.active() || recipeData != null)) {
+                hasAnyCapability = true;
+            }
+            if (allowEnergy && !hasCompatEnergy && oritechMetrics.energyAvailable()) {
+                currentEnergy = saturatingEnergyAdd(currentEnergy, oritechMetrics.energyStored());
+                maxEnergy = saturatingEnergyAdd(maxEnergy, oritechMetrics.energyCapacity());
+                hasCompatEnergy = true;
+            }
+        }
         if (CompatRegistry.NAMESPACE_THERMAL.equals(namespace)
                 || namespace.startsWith(CompatRegistry.NAMESPACE_THERMAL + "_")
                 || CompatRegistry.isMekanismNamespace(namespace)

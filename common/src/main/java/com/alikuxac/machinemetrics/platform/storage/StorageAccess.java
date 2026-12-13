@@ -1,5 +1,6 @@
 package com.alikuxac.machinemetrics.platform.storage;
 
+import com.alikuxac.machinemetrics.compat.CompatRegistry;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismBoundingBlockInspector;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -22,9 +23,20 @@ public final class StorageAccess {
     }
 
     private static Lookup lookup = new Lookup() {
-        @Override public ItemStorage item(Level level, BlockPos pos, Direction side) { return null; }
-        @Override public FluidStorage fluid(Level level, BlockPos pos, Direction side) { return null; }
-        @Override public EnergyStorage energy(Level level, BlockPos pos, Direction side) { return null; }
+        @Override
+        public ItemStorage item(Level level, BlockPos pos, Direction side) {
+            return null;
+        }
+
+        @Override
+        public FluidStorage fluid(Level level, BlockPos pos, Direction side) {
+            return null;
+        }
+
+        @Override
+        public EnergyStorage energy(Level level, BlockPos pos, Direction side) {
+            return null;
+        }
     };
 
     private StorageAccess() {}
@@ -50,8 +62,43 @@ public final class StorageAccess {
     }
 
     public static EnergyStorage energy(Level level, BlockPos pos, @Nullable Direction side) {
+        if (level != null && pos != null && level.isClientSide
+                && CompatRegistry.NAMESPACE_ORITECH.equals(CompatRegistry.namespaceOf(level, pos))) {
+            return null;
+        }
         try {
-            return lookup.energy(level, pos, side);
+            EnergyStorage storage = lookup.energy(level, pos, side);
+            if (storage == null) return null;
+            int capacity = storage.getMaxEnergyStored();
+            int stored = storage.getEnergyStored();
+            return new EnergyStorage() {
+                @Override
+                public int getEnergyStored() {
+                    return stored;
+                }
+
+                @Override
+                public int getMaxEnergyStored() {
+                    return capacity;
+                }
+
+                @Override
+                public boolean canReceive() {
+                    try {
+                        return storage.canReceive();
+                    } catch (RuntimeException | LinkageError ignored) {
+                        return false;
+                    }
+                }
+                @Override
+                public boolean canExtract() {
+                    try {
+                        return storage.canExtract();
+                    } catch (RuntimeException | LinkageError ignored) {
+                        return false;
+                    }
+                }
+            };
         } catch (Throwable ignored) {
             return null;
         }
@@ -69,17 +116,29 @@ public final class StorageAccess {
 
     static EnergyStorage findEnergyBuffer(@Nullable Direction hitFace, Function<Direction, EnergyStorage> lookup) {
         if (hitFace != null) {
-            EnergyStorage buffer = lookup.apply(hitFace);
-            if (buffer != null && buffer.getMaxEnergyStored() > 0) return buffer;
+            EnergyStorage buffer = readEnergyBuffer(lookup, hitFace);
+            if (buffer != null) return buffer;
         }
-        EnergyStorage buffer = lookup.apply(null);
-        if (buffer != null && buffer.getMaxEnergyStored() > 0) return buffer;
+        EnergyStorage buffer = readEnergyBuffer(lookup, null);
+        if (buffer != null) return buffer;
         for (Direction side : Direction.values()) {
             if (side == hitFace) continue;
-            buffer = lookup.apply(side);
-            if (buffer != null && buffer.getMaxEnergyStored() > 0) return buffer;
+            buffer = readEnergyBuffer(lookup, side);
+            if (buffer != null) return buffer;
         }
         return null;
+    }
+
+    private static EnergyStorage readEnergyBuffer(
+            Function<Direction, EnergyStorage> lookup,
+            @Nullable Direction side
+    ) {
+        try {
+            EnergyStorage buffer = lookup.apply(side);
+            return buffer != null && buffer.getMaxEnergyStored() > 0 ? buffer : null;
+        } catch (RuntimeException | LinkageError ignored) {
+            return null;
+        }
     }
 
     public static boolean hasAdjacentItemTarget(Level level, BlockPos pos, Direction side) {

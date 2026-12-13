@@ -23,6 +23,7 @@ Tier 2 applies automatically to any block exposing item, fluid, or energy capabi
 | **Applied Energistics 2** | `appeng` | `AE2NetworkInspector` | `appeng.api.networking.IGridNode` |
 | **Mekanism** | `mekanism` | `MekanismChemicalInspector`, `MekanismTransporterInspector`, `MekanismHeatInspector` | `mekanism.api.chemical.IChemicalHandler`, `mekanism.api.heat.IHeatHandler` |
 | **Mekanism Generators** | `mekanismgenerators` | `MekanismGeneratorsInspector` | Formed reactor/turbine multiblock |
+| **Oritech** | `oritech` | `OritechInspector` | Public machine API |
 | **Create** | `create` | `CreateKineticInspector` | `com.simibubi.create.content.kinetics.base.KineticBlockEntity` |
 | **Functional Storage** | `functionalstorage` | `DrawerStorageAdapter` | `com.buuz135.functionalstorage.block.tile.ControllableDrawerTile` |
 | **Storage Drawers** | `storagedrawers` | `DrawerStorageAdapter` | `com.jaquadro.minecraft.storagedrawers.api.storage.IDrawerGroup` |
@@ -41,6 +42,10 @@ The Generators adapter reads a casing, port, valve, or controller's formed multi
 | Industrial Turbine | Producing state, stored/capacity in J, generation in J/t | Rotation activity |
 
 Unformed structures omit generator telemetry. Client-only Fusion and Turbine readings require the multiblock's rendering master tile (the controller for Fusion); other casings omit these readings because their local state is not synchronized. Fission activity is synchronized to all formed casings and ports. Client-only inspection also omits buffers, production rates, and fission temperature because Mekanism's world update packets do not synchronize those values; it does not display their default zero values as measurements. The server's energy permission and the client's energy display setting also apply to these readings.
+
+### Oritech readings
+
+Oritech's public API reports machine energy in RF, the same energy scale used by the HUD's FE display. Server sampling reads energy, active state, and recipe progress from the public machine API. Client-only sampling shows active state because Oritech syncs its energy buffer and active recipe only while a machine GUI is open. Energy acceptor addons resolve their linked machine through the public controller position, and the adapter checks that the controller is loaded before reading it.
 
 The accessors are verified against Mekanism `v1.21.1-10.7.9.72`: [FissionReactorMultiblockData](https://github.com/mekanism/Mekanism/blob/v1.21.1-10.7.9.72/src/generators/java/mekanism/generators/common/content/fission/FissionReactorMultiblockData.java), [FusionReactorMultiblockData](https://github.com/mekanism/Mekanism/blob/v1.21.1-10.7.9.72/src/generators/java/mekanism/generators/common/content/fusion/FusionReactorMultiblockData.java), and [TurbineMultiblockData](https://github.com/mekanism/Mekanism/blob/v1.21.1-10.7.9.72/src/generators/java/mekanism/generators/common/content/turbine/TurbineMultiblockData.java).
 

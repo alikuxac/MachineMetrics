@@ -24,6 +24,7 @@ public final class CompatRegistry {
     public static final String NAMESPACE_THERMAL = "thermal";
     public static final String NAMESPACE_GTCEU = "gtceu";
     public static final String NAMESPACE_GREGTECH = "gregtech";
+    public static final String NAMESPACE_ORITECH = "oritech";
     public static final String NAMESPACE_FUNCTIONAL_STORAGE = "functionalstorage";
     public static final String NAMESPACE_STORAGE_DRAWERS = "storagedrawers";
     public static final String NAMESPACE_SOPHISTICATED_STORAGE = "sophisticatedstorage";

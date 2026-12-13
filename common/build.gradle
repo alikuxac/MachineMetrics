@@ -237,3 +237,12 @@ tasks.register('generatorPayloadTest', JavaExec) {
 }
 
 tasks.named('check') { dependsOn 'generatorPayloadTest' }
+
+tasks.register('oritechInspectorTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.compat.OritechInspectorTest'
+}
+
+tasks.named('check') { dependsOn 'oritechInspectorTest' }
