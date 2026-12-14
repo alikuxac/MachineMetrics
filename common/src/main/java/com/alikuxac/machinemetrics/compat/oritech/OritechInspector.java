@@ -53,6 +53,10 @@ public final class OritechInspector {
         return inspect(resolveController(tile, loadedLookup), clientSide);
     }
 
+    public static boolean shouldUseEnergyBufferFallback(Object tile) {
+        return tile != null && !isMachine(tile) && !hasCachedControllerAccessor(tile.getClass());
+    }
+
     public static Object resolveController(Object tile, Function<BlockPos, Object> loadedLookup) {
         if (tile == null || loadedLookup == null) return null;
         if (isMachine(tile)) return tile;
@@ -136,5 +140,14 @@ public final class OritechInspector {
         } catch (NoSuchFieldException ignored) {
             return false;
         }
+    }
+
+    private static boolean hasCachedControllerAccessor(Class<?> type) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            for (Method method : current.getDeclaredMethods()) {
+                if ("getCachedController".equals(method.getName())) return true;
+            }
+        }
+        return false;
     }
 }

@@ -323,7 +323,8 @@ public abstract class AbstractTelemetrySampler {
 
         String namespace = CompatRegistry.namespaceOf(level, pos);
         boolean isOritechBlock = CompatRegistry.NAMESPACE_ORITECH.equals(namespace);
-        if (allowEnergy && !isOritechBlock) {
+        if (allowEnergy && (!isOritechBlock || (!level.isClientSide
+                && OritechInspector.shouldUseEnergyBufferFallback(be)))) {
             EnergyStorage energyStorage = findEnergyStorage(level, pos, hitFace);
             if (energyStorage != null) {
                 int maxCap = energyStorage.getMaxEnergyStored();

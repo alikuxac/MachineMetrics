@@ -40,6 +40,14 @@ public final class OritechInspectorTest {
         check(!OritechInspector.inspect(null, false).recognized(), "missing Oritech block entities must stay unavailable");
         check(!OritechInspector.inspect(new Addon(), false).recognized(),
                 "addons must not call their unsafe private cached-controller implementation");
+        check(OritechInspector.shouldUseEnergyBufferFallback(new Battery()),
+                "battery-like Oritech blocks without recipe APIs must retain FE capability telemetry");
+        check(OritechInspector.shouldUseEnergyBufferFallback(new PassiveGenerator()),
+                "passive generator blocks without recipe APIs must retain FE capability telemetry");
+        check(!OritechInspector.shouldUseEnergyBufferFallback(new Addon()),
+                "Oritech controller addons must bypass the unsafe FE capability backend");
+        check(!OritechInspector.shouldUseEnergyBufferFallback(machine),
+                "Oritech machines must read energy from their public machine API");
         machine.duration = 100;
         machine.speed = 0.5f;
         machine.active = true;
@@ -95,6 +103,14 @@ public final class OritechInspectorTest {
     public static final class Addon {
         public BlockPos getControllerPos() { return BlockPos.ZERO; }
         private Object getCachedController() { throw new AssertionError("unsafe addon controller must never be called"); }
+    }
+
+    public static final class Battery {
+        public Energy getEnergyStorage(net.minecraft.core.Direction side) { return new Energy(); }
+    }
+
+    public static final class PassiveGenerator {
+        public Energy getEnergyStorage(net.minecraft.core.Direction side) { return new Energy(); }
     }
 
     private static void check(boolean condition, String message) {
