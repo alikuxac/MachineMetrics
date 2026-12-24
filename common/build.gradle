@@ -16,11 +16,6 @@ java {
 neoForge {
     version = rootProject.neo_version
 
-    mods {
-        "${rootProject.mod_id}" {
-            sourceSet sourceSets.main
-        }
-    }
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -28,19 +23,186 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 dependencies {
-    compileOnly project(':mekanism-api-stub')
+    testImplementation 'org.mockito:mockito-core:5.20.0'
     compileOnly "org.appliedenergistics:appliedenergistics2:${rootProject.ae2_version}:api"
 }
 
-tasks.withType(ProcessResources).configureEach {
-    var replaceProperties = [
-            loader_version_range: rootProject.loader_version_range,
-            mod_version         : rootProject.mod_version,
-            version             : rootProject.mod_version,
-    ]
-    inputs.properties replaceProperties
+sourceSets.test {
+    compileClasspath += sourceSets.main.compileClasspath
+    runtimeClasspath += sourceSets.main.compileClasspath
+}
 
-    filesMatching(['META-INF/neoforge.mods.toml']) {
-        expand replaceProperties
+tasks.register('watchlistTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.WatchlistTest'
+}
+tasks.named('check') { dependsOn 'watchlistTest' }
+
+tasks.register('pinnedPayloadTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.PinnedPayloadTest'
+}
+tasks.named('check') { dependsOn 'pinnedPayloadTest' }
+
+tasks.register('compatRegistryTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.compat.CompatRegistryTest'
+}
+tasks.named('check') { dependsOn 'compatRegistryTest' }
+
+tasks.register('reflectTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.compat.ReflectTest'
+}
+tasks.named('check') { dependsOn 'reflectTest' }
+
+
+tasks.register('energyBufferLookupTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.platform.storage.EnergyBufferLookupTest'
+}
+tasks.named('check') { dependsOn 'energyBufferLookupTest' }
+
+tasks.register('oritechInspectorTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.compat.OritechInspectorTest'
+}
+tasks.named('check') { dependsOn 'oritechInspectorTest' }
+
+
+tasks.register('storageCapacityReaderTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.storage.BlockCapacityReaderTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
     }
 }
+tasks.named('check') { dependsOn 'storageCapacityReaderTest' }
+
+
+
+tasks.register('recipeTelemetryTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.RecipeTelemetryTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+tasks.named('check') { dependsOn 'recipeTelemetryTest' }
+
+tasks.register('liveHudTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.client.LiveHudTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+tasks.named('check') { dependsOn 'liveHudTest' }
+
+tasks.register('compactHudTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.client.CompactHudTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+tasks.named('check') { dependsOn 'compactHudTest' }
+
+tasks.register('configReloadTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.platform.config.ConfigReloadTest'
+}
+
+tasks.named('check') { dependsOn 'configReloadTest' }
+
+tasks.register('clientConfigReloadCommandTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.command.ClientConfigReloadCommandTest'
+}
+
+tasks.named('check') { dependsOn 'clientConfigReloadCommandTest' }
+
+tasks.register('configScreenTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.client.MachineMetricsConfigScreenTest'
+}
+
+tasks.named('check') { dependsOn 'configScreenTest' }
+
+tasks.register('telemetryRuntimeTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.TelemetryRuntimeTest'
+}
+
+tasks.named('check') { dependsOn 'telemetryRuntimeTest' }
+
+tasks.register('vanillaRedstoneTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.VanillaRedstoneTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+
+tasks.named('check') { dependsOn 'vanillaRedstoneTest' }
+
+
+
+tasks.register('generatorTelemetryTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    classpath += files(layout.buildDirectory.file("moddev/artifacts/neoforge-${rootProject.neo_version}-minecraft-resources.jar"))
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.GeneratorTelemetryTest'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(rootProject.java_version)
+    }
+}
+
+tasks.named('check') { dependsOn 'generatorTelemetryTest' }
+
+tasks.register('generatorPayloadTest', JavaExec) {
+    dependsOn testClasses
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.alikuxac.machinemetrics.telemetry.GeneratorPayloadTest'
+}
+
+tasks.named('check') { dependsOn 'generatorPayloadTest' }

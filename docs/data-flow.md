@@ -1,191 +1,108 @@
-# Telemetry Data Flow
+# How Machine Metrics Gets Its Numbers
 
-Machine Metrics uses an on-demand polling model. The server does not scan chunks, track active block entities in the background, or push unsolicited metrics. Telemetry calculations execute only when a player looks at a machine with the HUD enabled.
+Look at a machine to see its activity, stored resources, and status in the on-screen panel (HUD). Pin a machine to keep watching it after you look away.
 
-This page describes runtime behavior on **Minecraft 26.1.2** (NeoForge, Java 25). Upgrade details and interface changes from the 1.21.1 line are on the [Migrating to Minecraft 26.1.2](26.1.2-migration.md) page.
-
----
-
-## Architecture Overview
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Player as Player Crosshair / Spyglass
-    participant Gate as InspectionGate
-    participant ClientHUD as TelemetryHudRenderer / PinnedManager
-    participant ClientCache as ClientTelemetryCache
-    participant Net as NetworkHandler
-    participant Sampler as ServerTelemetrySampler
-    participant Block as BlockEntity / Capabilities
-
-    Player->>Gate: Aim at block (Scoping extends reach to 32 blocks)
-    Gate->>Gate: Check handheld item requirements (wrench/spyglass)
-    alt Inspection Allowed & Raycast Hit
-        ClientHUD->>Net: RequestTelemetryPayload(pos, hitFace) [Max 5 Hz]
-        Net->>Sampler: sample(serverLevel, pos, hitFace)
-        Sampler->>Block: Query Sided Capabilities & Adjacent Connections
-        Block-->>Sampler: Slot counts, tanks, energy, directional I/O
-        Sampler->>Sampler: Compute delta rates, face I/O, bottleneck states
-        Sampler-->>Net: TelemetryData + serverDisabledMask
-        Net->>ClientCache: SyncTelemetryPayload (Varint presence mask + 0x200)
-        ClientCache-->>ClientHUD: Synced TelemetryData
-        ClientHUD->>Player: Render Hover HUD + Pinned Overlay (if pinned)
-    else Inspection Disallowed / Out of Reach
-        ClientHUD->>ClientHUD: Suppress HUD & Halt Network Packets
-    end
-```
-
----
-
-## 1. Client Raycast, Inspection Gate & Debounce
-
-When the player points their crosshair at a block:
-
-1. **Inspection Gate Verification**: `InspectionGate.canInspect(player)` checks if `requireInspectionItem` is active. If enabled, the player must hold an item matching `inspectionItemTags` (`#c:tools/wrench`, `minecraft:spyglass`) in either their main hand or offhand. If unmet, HUD rendering is suspended and outbound packet dispatch is aborted (0% network overhead).
-2. **Raycast & Zoom Mode**: 
-   - Under standard view, `InspectionGate.performRaycast(mc)` uses vanilla block reach (~4.5 blocks).
-   - When the player is scoping with a Spyglass (`player.isScoping()`), reach extends up to `spyglassRaycastDistance` (default 32.0 blocks) through `mc.level.clip(...)`.
-   - `hitFace` is extracted from `BlockHitResult.getDirection()`. Non-block hits immediately invalidate active hover targets.
-3. **Debounce (120 ms)**: Prevents sending packets when rapidly sweeping the crosshair across multiple blocks. The player must rest their crosshair on a block entity for at least `120ms`.
-4. **Throttling (200 ms / 5 Hz)**: Once locked on a target, requests are sent at most once every `200ms` to keep network overhead low.
-5. **Packet Dispatch**: The client sends a `RequestTelemetryPayload` containing:
-   - `BlockPos targetPos` (8 bytes)
-   - `Direction hitFace` (1 byte, nullable: ordinal 0–5 or -1)
-
----
-
-## 2. Server Sampling & State Deduction
-
-The server handles `RequestTelemetryPayload` on the main server thread via `NetworkHandler`:
-
-```mermaid
-flowchart TD
-    Req["RequestTelemetryPayload<br/>(targetPos, hitFace)"] --> RangeCheck{"Within max_request_range<br/>and chunk loaded?"}
-    RangeCheck -- "No" --> Drop["Drop Request"]
-    RangeCheck -- "Yes" --> RateCheck{"Under max_requests_per_second?"}
-    RateCheck -- "No" --> Drop
-    RateCheck -- "Yes" --> CacheCheck{"Inert Block Cache?<br/>(Within 5s)"}
-    CacheCheck -- "Yes (No Capabilities)" --> ReturnEmpty["Return Empty Data"]
-    CacheCheck -- "No" --> PermCheck["Check ServerConfig permissions"]
-
-    PermCheck --> CapQueries["Query Block Capabilities:<br/>- ResourceHandler&lt;ItemResource&gt;<br/>- ResourceHandler&lt;FluidResource&gt;<br/>- EnergyHandler<br/>- Create Kinetic Inspector<br/>- Mekanism Chemical Inspector<br/>- AE2 Network Inspector"]
-
-    CapQueries --> HistoryDiff["Compare with SampleHistory:<br/>Delta = (Current - Previous) / DeltaSeconds"]
-    HistoryDiff --> StateAnalysis["Deduce Machine State:<br/>- OPTIMAL (Active throughput)<br/>- STARVED (Empty inputs, unpowered)<br/>- CLOGGED (Full output buffers)<br/>- IDLE (Zero throughput)"]
-    StateAnalysis --> BitmaskPack["Encode SyncTelemetryPayload<br/>(Bitmask header + Active fields)"]
-```
-
-### Capability Sampling
-
-The sampler queries supported capabilities on the requested hit face, then the unsided lookup, then all 6 faces. Per-sample lookups are memoized in a `CapabilityCache` so each face is queried at most once.
-- **NeoForge transfer capabilities (26.1.2 API)**:
-  - `Capabilities.Item.BLOCK` → `ResourceHandler<ItemResource>`: item inventory, per-slot capacity and amounts.
-  - `Capabilities.Fluid.BLOCK` → `ResourceHandler<FluidResource>`: tank capacities and fluid amounts.
-  - `Capabilities.Energy.BLOCK` → `EnergyHandler`: stored FE amounts and capacity.
-- **Adjacent Connection Filtering**:
-  - Sided queries verify that the adjacent neighboring block at `pos.relative(face)` can connect to or host matching capabilities via `StorageAccess.hasStorageCapability`.
-  - Unconnected faces touching open air or inert blocks are ignored, preventing machine internal slot deltas from leaking onto unconfigured faces or triggering phantom throughput.
-- **Directional I/O Classification**:
-  - The targeted face specified by `hitFace` is evaluated for flow direction: `[INPUT]` (can insert / incoming delta), `[OUTPUT]` (can extract / outgoing delta), or `[BIDIRECTIONAL]` (both or shared bus).
-  - Face-specific instantaneous throughput is calculated and packed into `SyncTelemetryPayload`.
-- **Targeted Face Bottleneck State**:
-  - Sided states (`CLOGGED`, `STARVED`, `OVERLOADED`) are deduced for the targeted face. Redundant `[OPTIMAL]` states are suppressed on the face line when active throughput is already displayed.
-- **All-Sides Grouping**:
-  - Side rates only collapse into a single `[ALL SIDES]` summary when all 6 cardinal directions are actively transferring at identical rates.
-  - The targeted face is excluded from the secondary per-side breakdown to eliminate duplicate lines on the HUD.
-- **Mod Integrations**:
-  - **Create**: Reads rotational speed, network stress draw, capacity (SU), and overstress flags. `CreateKineticInspector` is fully reflective and inert when Create is absent. Create has no official 26.1.2 build; unofficial ports are required for kinetic metrics.
-  - **Mekanism**: Reads chemical tanks (Gas, Infuse, Pigment, Slurry). For logistical transporters, inspects active in-flight transit stacks directly to measure item rate and stack capacity, bypassing dummy item handlers. Mekanism has no official 26.1.2 build; the adapter is compile-decoupled (see `mekanism-api-stub`) and falls back to Tier 2 when absent.
-  - **Storage Drawers & Functional Storage**: Queries drawer controllers and slave blocks directly to sum items and maximum capacity without slot iteration overhead.
-  - **Sophisticated Storage**: Namespace-gated adapter; capacity is summed from each slot's actual limit, and the display name is rebuilt from the block entity's tier.
-  - **Applied Energistics 2**: Traverses the grid via `IInWorldGridNodeHost`/`IGridNode` to calculate net power rate, active drain, buffer percentage, stability states (`STABLE`, `BROWNOUT`, `BOOTING`, `DISCHARGING`, `CREATIVE`), and connected quartz fiber subnet drain. AE2 remains on an official 26.1.2 line (`26.1.13-beta+`).
-
-### Rate Calculation & Storage Tracking
-
-Rates use differential time sampling against `SampleHistory`:
-- The server stores the previous sample timestamp and contents for active targets.
-- Throughput is calculated as:
-  $$\text{Rate} = \frac{\Delta \text{Transferred}}{\Delta t}$$
-- Storage containers track total stored amount (`storageCurrent`) and maximum limit (`storageMax`).
-- Net rate (`netRate`) tracks change per second across all slots or tanks, setting `IS_DRAINING` when negative. For transport cables, net rate stays at 0 to suppress draining alerts while items move through.
-- If no throughput occurs for 3 consecutive samples while inventories remain constant, the machine transitions to `IDLE`.
-
----
-
-## 3. Network Payload Compression
-
-`SyncTelemetryPayload` uses bitmask serialization. A VarInt presence mask indicates which data fields follow in the packet. Unknown high bits are masked off on decode, and fluid/chemical name strings are length-bounded (`readUtf(64)`), so a malformed payload cannot force unbounded allocation.
-
-| Bit Flag | Mask Name | Payload Written if Bit Set |
-| :--- | :--- | :--- |
-| `0x001` | Items | `float itemThroughput`, `boolean hasItems` |
-| `0x002` | Fluids | `float fluidThroughput`, `boolean hasFluids`, `String fluidName` (≤64), `long amount`, `long capacity` |
-| `0x004` | Energy | `float energyDelta`, `boolean hasEnergy` |
-| `0x008` | Kinetic | `float speed`, `stress`, `capacity`, `blockStress`, `byte direction` |
-| `0x010` | Chemicals | `float chemicalThroughput`, `String chemicalName` (≤64), `long amount`, `long capacity` |
-| `0x020` | AE2 | `float powerRate`, `powerDrain`, `subnetDrain`, `int subnets`, `double stored`, `double max`, `byte stability`, `int usedChannels`, `int maxChannels` |
-| `0x040` | Directional Sides | Variable length array of per-face active rates |
-| `0x080` | Server Disabled Mask | `short serverDisabledMask` (Flags restricted features) |
-| `0x100` | Storage | `long storageCurrent`, `long storageMax`, `float netRate`, `byte logisticsFlags` |
-| `0x200` | Targeted Face | `byte targetedFace`, `byte targetedIoDirection`, `byte targetedState`, `float targetedThroughput` |
-
-> The presence mask is a **varint**, not a single byte: the storage bit (`0x100`) and targeted face bit (`0x200`) exceed 8 bits, so packets carrying storage or targeted face data use a 2-byte varint header.
-
-### Storage Sync Payload
-
-When a block entity exposes inventory or fluid storage, the payload appends logistics data:
-- `byte logisticsFlags`: Bitmask marking `HAS_STORAGE (0x01)`, `IS_INFINITE (0x02)`, and `IS_DRAINING (0x04)`.
-- `long storageCurrent`: Current stored item or fluid amount.
-- `long storageMax`: Maximum capacity across all slots or tanks.
-- `float netRate`: Net throughput per second.
-
-Inactive or simple blocks send under 16 bytes per packet. Full multi-mod machines send 28 to 44 bytes per sync packet.
-
----
-
-## 4. Client Caching & HUD Presentation
+On Minecraft 26.1.2, item, fluid, and energy data use NeoForge transfer handlers. Create, Mekanism/Generators, Thermal, GTCEu, and KubeJS-specific readings are disabled; sections describing their specialized readings apply to the 1.21.1 line. See the [migration guide](26.1.2-migration.md).
 
 ```mermaid
 flowchart LR
-    Packet["SyncTelemetryPayload"] --> Cache["ClientTelemetryCache"]
-    Cache --> Smooth["Rate Smoothing<br/>(EMA alpha = 0.15)"]
-    Smooth --> ETA["ETA Calculation<br/>(MetricResolver.calculateEta)"]
-    Renderer --> HUD["Screen Output<br/>(Progress Bar, ETA Alert, Compact Line)"]
-    ETA --> Renderer["TelemetryHudRenderer"]
+    Target["Look at or pin a machine"] --> Read["Read the machine's data"]
+    Read --> Compare["Compare with the previous reading"]
+    Compare --> HUD["Show rates, storage and status"]
 ```
 
-1. **Cache Update & Smoothing**:
-   - `ClientTelemetryCache` caches incoming data keyed by `BlockPos`.
-   - Raw `netRate` undergoes exponential moving average smoothing ($\alpha = 0.15$) to filter hopper pulses and extraction spikes:
-     $$R_{\text{smooth}} = \alpha \cdot R_{\text{instant}} + (1 - \alpha) \cdot R_{\text{prev}}$$
-2. **ETA Derivation**:
-   - `MetricResolver.calculateEta` divides remaining capacity (or current stored quantity when draining) by the smoothed rate:
-     $$T_{\text{seconds}} = \frac{\text{Capacity} - \text{Current}}{R_{\text{smooth}}}$$
-   - Returns `FULL_IN`, `EMPTY_IN`, `STATIONARY` (when $|R| \le 0.001$), or `INFINITE`.
-3. **Formatting & Color Coding**:
-   - `MetricResolver` formats numbers (`%,d` up to 10M, compact units above) and builds the 10-block progress bar (`[████░░░░░░]`, 1 block = 10%).
-   - Evaluates fill ratio against configured warning and critical percentage thresholds.
-   - Evaluates remaining ETA seconds against warning ($< 60\text{s}$) and critical ($< 15\text{s}$) thresholds, triggering a 2.5 Hz flashing alert for critical times.
-4. **Rendering & Layout**:
-   - **Targeted Face Line**: When `show_targeted_face_io = true` and `targetedFace` is present, renders `▶ [FACE] [I/O] • <rate>/s [STATE]` with color coding (`color_io_input`, `color_io_output`, `color_io_bidirectional`).
-   - **Pinned Target Overlay**: Managed by `PinnedTargetManager`. Stacks directly below the active hover HUD framed in `pinned_border_color` (`#FFFFD700`) with a `[PINNED]` badge. Continues polling even when crosshair moves.
-   - **Full Box**: Calculates width and height based on visible element count, draws background box, borders, progress bar, ETA line, and metric rows.
-   - **Compact Mode**: Evaluates `compact_template` placeholders (`{storage}`, `{eta}`) or appends `📦 <pct>% | ⏳ <eta>` to the single-line string.
+## Where the readings come from
 
----
+With Machine Metrics installed on both your computer and the server, the mod asks the server for readings. Use matching versions on both sides.
 
-## 5. Lifecycle and Cache Eviction
+With the mod installed only on your computer, it reads the data your game can see. Some machines expose less information this way, so certain values may be missing. The mod also uses these local readings while waiting for server data.
 
-- **Target Switching**: When the crosshair leaves a block, `ClientTelemetryCache.remove(targetPos)` clears the hover client cache to prevent stale data when returning to that position.
-- **Pinned Target Retention & Unpin Triggers**:
-  - `PinnedTargetManager` maintains polling at 5 Hz for `(pinnedPos, pinnedDimension)` independently of crosshair target switching.
-  - Automatically unpins when:
-    1. The target block is broken, replaced, or becomes Air (`lost_destroyed`).
-    2. The player moves beyond chunk render distance (`lost_out_of_range`).
-    3. The player switches dimensions (`lost_dimension`).
-    4. The player presses the pin hotkey (`H`) again.
-- **Client Cache Expiration**: Client entries expire after 2 seconds; a background sweep removes stale entries at most every 5 seconds.
-- **Server Cache Expiration**: Inactive targets in `ServerTelemetrySampler.CACHE` expire after 10 seconds without requests; the sweep is throttled to once per second. Cache history is keyed by `(BlockPos, hitFace)`.
-- **Inert Blocks**: Blocks lacking compatible capability providers stay in `INERT_BLOCK_CACHE` for 5 seconds to bypass redundant capability checks on building blocks.
-- **HUD Render Cache**: `TelemetryHudRenderer` caches the built HUD lines and the resolved block name per `(BlockPos, hitFace, data signature, config signature)`. Local (client-only) sampling is throttled to one sample per 100 ms per target.
+The HUD updates several times a second. The mod checks the machines you look at or pin.
+
+If your settings require an inspection item, hold an allowed tool, such as a wrench or spyglass, in either hand. Looking through a spyglass extends inspection reach to 32 blocks by default. Server distance limits still apply.
+
+## Reading the numbers
+
+Throughput shows how fast items or fluids are moving. The `Net change` row shows how quickly the total stored amount grows or shrinks.
+
+| Example net change | Meaning |
+| :--- | :--- |
+| `+8 items/s` | The machine gains 8 stored items per second. |
+| `-10 mB/t` | The tank loses 10 millibuckets of fluid per tick. |
+| `+40 FE/t` | Stored energy grows by 40 Forge Energy per tick. |
+
+A plus sign means storage is filling; a minus sign means it is draining. Zero means the stored amount stayed the same. There are normally 20 game ticks per second.
+
+Items moving between a machine's own slots can show throughput while net change stays at zero, because the total item count stays the same.
+
+Net change needs two readings, so it may take a moment to appear. Changing the machine or side you inspect may change the available values. When stored amounts stop changing, net change returns to zero.
+
+The face line shows whether the side you are looking at accepts resources (`INPUT`), sends them out (`OUTPUT`), or does both (`BIDIRECTIONAL`). Supported mods add details such as Create speed and stress, Mekanism chemicals, or AE2 network power.
+
+## Storage, progress and warnings
+
+The storage bar shows how full a container is. While it fills or drains, the HUD can estimate how long until it becomes full or empty. This estimate adjusts as the transfer rate changes.
+
+Recipe progress and its estimated finish time appear on supported Mekanism, Thermal, and GTCEu machines. The finish time shows `-` until there is enough progress to estimate it. It resets when the recipe restarts, pauses, or stalls.
+
+Redstone readings include wire strength; repeater delay, power and lock state; comparator mode and current output; Crafter slots and trigger state; and copper bulb power and light state. For a comparator, `Expected output` estimates the signal from its rear and side inputs. An adjacent container's fill level can supply the rear input when the container supports an analog signal.
+
+The HUD also reports the Crafter's disabled and filled slots. When Machine Metrics is installed on the server, it shows the six-game-tick crafting countdown after a successful craft as a percentage and remaining ticks. The countdown lasts about 0.3 seconds at 20 ticks per second, so the HUD may skip some intermediate percentages. Client-only readings do not include it.
+
+### Mekanism Generators
+
+When a Mekanism Generators multiblock is formed, look at one of its casing, port, valve, or controller blocks to see generator readings. Install Machine Metrics on the server for the full readings:
+
+| Structure | Readings |
+| :--- | :--- |
+| Fission Reactor | Active state and temperature in `K` |
+| Fusion Reactor | Active state, plasma temperature in `K`, stored/capacity in `J`, and generation in `J/t` |
+| Industrial Turbine | Active state, stored/capacity in `J`, and generation in `J/t` |
+
+These readings use Mekanism's units: joules (`J`), joules per tick (`J/t`), and kelvin (`K`). They are not converted to Forge Energy. With the mod installed only on your client, the HUD can show Fission activity, Fusion activity and temperature at its controller, or turbine rotation at its master block. Other values may be unavailable and are left blank rather than shown as zero. An unformed multiblock has no generator readings.
+
+| Status | Meaning or next step |
+| :--- | :--- |
+| `OPTIMAL` | The machine is active. |
+| `STARVED` | Check its inputs and power supply. |
+| `CLOGGED` | Check for full outputs or storage. |
+| `OVERLOADED` | Check the Create network's stress limit. |
+| `IDLE` | No activity was detected in recent readings. |
+
+When a supported machine reports a specific problem, the HUD can show `Output Full`, `Low Power`, or `Missing Input`.
+
+For Thermal machines, `Output Full` accounts for the whole recipe result. For example, an output slot with 63 of 64 items cannot accept a recipe that produces two more items if no other output slot has room.
+
+## Compact mode
+
+Turn on **Compact mode** under **Mods > Machine Metrics > Config > Display** to show up to two readings in the main HUD row. Create targets favor speed and network stress; AE2 targets favor power drain and buffer fill. Other targets show the enabled resource and storage readings.
+
+The summary hides zero rates, unavailable readings, and normal status labels. Empty storage and zero redstone signal can still appear. Warnings such as `STARVED`, `CLOGGED`, and `OVERLOADED` stay visible when **Status badge** is on.
+
+Recipe progress and `Net change` keep their own rows when available. In compact mode, zero net-change values are hidden. Turn compact mode off to see the detailed readings again.
+
+To add your own labels or choose explicit readings, edit `compact_template` in `config/machinemetrics-client.toml`, save it, and run `/mm reload client`. This works without OP or cheats. See [Compact mode formatting](configuration.md#compact-mode-formatting) for examples.
+
+## Watching pinned machines
+
+Use the pin key listed under **Options > Controls > Machine Metrics** while looking at a machine. One pin keeps a panel in your current HUD layout on screen. Two or more pins show a compact watchlist with machine names, positions, and statuses.
+
+You can pin up to four machines by default; the server can lower this limit. Pins keep updating when you look away, within the server's inspection range.
+
+Press the pin key on a pinned machine to remove it. Press it while looking into empty space, or run `/mm pin clear`, to clear all pins. A pin is also removed when its block is broken or replaced, goes beyond render distance, or you change dimensions.
+
+## Moving and resizing the HUD
+
+Open **Mods > Machine Metrics > Config** to choose display settings in the **Display**, **Resources**, and **Machines** tabs. Switching tabs keeps your changes; click **Done** to save and close the screen.
+
+Open the pause menu and select **Machinemetrics HUD**, or run `/mm hud position`. Drag the preview to move the HUD, and use the scale control to resize it. The editor shows sample readings when no machine data is available.
+
+With **Smart InfoHUD offset** enabled, the HUD moves around visible Jade, WTHIT, and The One Probe tooltips when there is room. A smaller HUD in a top corner sits near the top edge when it fits beside the tooltip. Your saved position stays the same.
+
+Automatic movement is off in the editor so the preview stays where you drag it. See the [Configuration Guide](configuration.md) for layout and display settings.
+
+## Missing values
+
+Readings expire after two seconds without an update. Rates need fresh readings before they return.
+
+The HUD shows only information the machine exposes and the server allows. A server can disable individual metrics. Your item, fluid, and energy display settings also control which values appear in the net-change row.

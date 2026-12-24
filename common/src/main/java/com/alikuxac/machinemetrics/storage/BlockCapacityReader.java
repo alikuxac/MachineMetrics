@@ -1,17 +1,16 @@
 package com.alikuxac.machinemetrics.storage;
 
 import com.alikuxac.machinemetrics.compat.CompatRegistry;
+import com.alikuxac.machinemetrics.platform.storage.EnergyStorage;
+import com.alikuxac.machinemetrics.platform.storage.FluidStorage;
+import com.alikuxac.machinemetrics.platform.storage.ItemStorage;
+import com.alikuxac.machinemetrics.platform.storage.StorageAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.neoforged.neoforge.capabilities.Capabilities;
-import net.neoforged.neoforge.transfer.ResourceHandler;
-import net.neoforged.neoforge.transfer.energy.EnergyHandler;
-import net.neoforged.neoforge.transfer.fluid.FluidResource;
-import net.neoforged.neoforge.transfer.item.ItemResource;
 
 public class BlockCapacityReader {
 
@@ -57,22 +56,22 @@ public class BlockCapacityReader {
         boolean hitFaceHasEnergy = false;
         if (hitFace != null) {
             try {
-                ResourceHandler<ItemResource> faceItem = safeItem(level, pos, hitFace);
-                if (faceItem != null && faceItem.size() > 0) {
+                ItemStorage faceItem = StorageAccess.item(level, pos, hitFace);
+                if (faceItem != null && faceItem.getSlots() > 0) {
                     hitFaceHasItems = true;
                 }
             } catch (Throwable ignored) {
             }
             try {
-                ResourceHandler<FluidResource> faceFluid = safeFluid(level, pos, hitFace);
-                if (faceFluid != null && faceFluid.size() > 0) {
+                FluidStorage faceFluid = StorageAccess.fluid(level, pos, hitFace);
+                if (faceFluid != null && faceFluid.getTanks() > 0) {
                     hitFaceHasFluids = true;
                 }
             } catch (Throwable ignored) {
             }
             try {
-                EnergyHandler faceEnergy = safeEnergy(level, pos, hitFace);
-                if (faceEnergy != null && faceEnergy.getCapacityAsLong() > 0) {
+                EnergyStorage faceEnergy = StorageAccess.energy(level, pos, hitFace);
+                if (faceEnergy != null && faceEnergy.getMaxEnergyStored() > 0) {
                     hitFaceHasEnergy = true;
                 }
             } catch (Throwable ignored) {
@@ -84,14 +83,17 @@ public class BlockCapacityReader {
         boolean isItemInfinite = false;
         boolean hasItemCapability = false;
 
-        ResourceHandler<ItemResource> itemHandler = resolveItemHandler(level, pos, hitFace);
+        ItemStorage itemHandler = resolveItemHandler(level, pos, hitFace);
 
-        if (itemHandler != null && itemHandler.size() > 0) {
+        if (itemHandler != null && itemHandler.getSlots() > 0) {
             hasItemCapability = true;
-            int slots = itemHandler.size();
+            int slots = itemHandler.getSlots();
             for (int i = 0; i < slots; i++) {
-                totalItemCurrent += itemHandler.getAmountAsLong(i);
-                long limit = itemHandler.getCapacityAsLong(i, itemHandler.getResource(i));
+                ItemStack stack = itemHandler.getStackInSlot(i);
+                if (!stack.isEmpty()) {
+                    totalItemCurrent += stack.getCount();
+                }
+                long limit = itemHandler.getSlotLimit(i);
                 if (limit >= Integer.MAX_VALUE || limit >= INFINITE_THRESHOLD) {
                     isItemInfinite = true;
                     limit = INFINITE_THRESHOLD;
@@ -123,19 +125,21 @@ public class BlockCapacityReader {
         boolean isFluidInfinite = false;
         boolean hasFluidCapability = false;
 
-        ResourceHandler<FluidResource> fluidHandler = resolveFluidHandler(level, pos, hitFace);
+        FluidStorage fluidHandler = resolveFluidHandler(level, pos, hitFace);
 
-        if (fluidHandler != null && fluidHandler.size() > 0) {
+        if (fluidHandler != null && fluidHandler.getTanks() > 0) {
             hasFluidCapability = true;
-            int tanks = fluidHandler.size();
+            int tanks = fluidHandler.getTanks();
             for (int i = 0; i < tanks; i++) {
-                long cap = fluidHandler.getCapacityAsLong(i, fluidHandler.getResource(i));
+                long cap = fluidHandler.getTankCapacity(i);
                 if (cap >= Integer.MAX_VALUE || cap >= INFINITE_THRESHOLD) {
                     isFluidInfinite = true;
                     cap = INFINITE_THRESHOLD;
                 }
                 totalFluidMax += cap;
-                totalFluidCurrent += fluidHandler.getAmountAsLong(i);
+                if (!fluidHandler.isTankEmpty(i)) {
+                    totalFluidCurrent += fluidHandler.getTankAmount(i);
+                }
             }
         }
 
@@ -144,30 +148,32 @@ public class BlockCapacityReader {
         boolean isEnergyInfinite = false;
         boolean hasEnergyCapability = false;
 
-        EnergyHandler energyStorage = resolveEnergyStorage(level, pos, hitFace);
+        EnergyStorage energyStorage = resolveEnergyStorage(level, pos, hitFace);
 
-        if (energyStorage != null && energyStorage.getCapacityAsLong() > 0) {
+        if (energyStorage != null && energyStorage.getMaxEnergyStored() > 0) {
             hasEnergyCapability = true;
-            long maxEnergy = energyStorage.getCapacityAsLong();
+            long maxEnergy = energyStorage.getMaxEnergyStored();
             if (maxEnergy >= Integer.MAX_VALUE || maxEnergy >= INFINITE_THRESHOLD) {
                 isEnergyInfinite = true;
                 maxEnergy = INFINITE_THRESHOLD;
             }
             totalEnergyMax += maxEnergy;
-            totalEnergyCurrent += energyStorage.getAmountAsLong();
+            totalEnergyCurrent += energyStorage.getEnergyStored();
         }
 
         StorageType selectedType = StorageType.NONE;
         long selectedCurrent = 0L;
         long selectedMax = 0L;
         boolean selectedInfinite = false;
+        boolean preferEnergyBuffer = totalEnergyMax > 0 && totalItemMax <= 512 && totalFluidMax == 0;
 
         if (hitFace != null) {
             if (hitFaceHasFluids && !hitFaceHasItems && !hitFaceHasEnergy && totalFluidMax > 0) {
                 selectedType = StorageType.FLUID;
             } else if (hitFaceHasEnergy && !hitFaceHasItems && !hitFaceHasFluids && totalEnergyMax > 0) {
                 selectedType = StorageType.ENERGY;
-            } else if (hitFaceHasItems && !hitFaceHasFluids && !hitFaceHasEnergy && totalItemMax > 0) {
+            } else if (hitFaceHasItems && !hitFaceHasFluids && !hitFaceHasEnergy && totalItemMax > 0
+                    && !preferEnergyBuffer) {
                 selectedType = StorageType.ITEM;
             }
         }
@@ -187,7 +193,7 @@ public class BlockCapacityReader {
                 selectedType = StorageType.FLUID;
             } else if (totalFluidMax > 0 && (totalItemMax <= 512 || totalFluidMax >= totalItemMax)) {
                 selectedType = StorageType.FLUID;
-            } else if (totalEnergyMax > 0 && totalItemMax <= 512 && totalFluidMax == 0) {
+            } else if (preferEnergyBuffer) {
                 selectedType = StorageType.ENERGY;
             } else if (totalItemMax > 0 && totalItemMax > totalFluidMax) {
                 selectedType = StorageType.ITEM;
@@ -231,69 +237,35 @@ public class BlockCapacityReader {
         return new StorageCapacity(selectedType, selectedCurrent, selectedMax, selectedInfinite, true);
     }
 
-    private static ResourceHandler<ItemResource> resolveItemHandler(Level level, BlockPos pos, Direction hitFace) {
+    private static ItemStorage resolveItemHandler(Level level, BlockPos pos, Direction hitFace) {
         if (hitFace != null) {
-            ResourceHandler<ItemResource> h = safeItem(level, pos, hitFace);
-            if (h != null && h.size() > 0) return h;
+            ItemStorage h = StorageAccess.item(level, pos, hitFace);
+            if (h != null && h.getSlots() > 0) return h;
         }
-        ResourceHandler<ItemResource> h = safeItem(level, pos, null);
-        if (h != null && h.size() > 0) return h;
+        ItemStorage h = StorageAccess.item(level, pos, null);
+        if (h != null && h.getSlots() > 0) return h;
         for (Direction side : Direction.values()) {
-            h = safeItem(level, pos, side);
-            if (h != null && h.size() > 0) return h;
+            h = StorageAccess.item(level, pos, side);
+            if (h != null && h.getSlots() > 0) return h;
         }
         return null;
     }
 
-    private static ResourceHandler<ItemResource> safeItem(Level level, BlockPos pos, Direction side) {
-        try {
-            return level.getCapability(Capabilities.Item.BLOCK, pos, side);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static ResourceHandler<FluidResource> resolveFluidHandler(Level level, BlockPos pos, Direction hitFace) {
+    private static FluidStorage resolveFluidHandler(Level level, BlockPos pos, Direction hitFace) {
         if (hitFace != null) {
-            ResourceHandler<FluidResource> h = safeFluid(level, pos, hitFace);
-            if (h != null && h.size() > 0) return h;
+            FluidStorage h = StorageAccess.fluid(level, pos, hitFace);
+            if (h != null && h.getTanks() > 0) return h;
         }
-        ResourceHandler<FluidResource> h = safeFluid(level, pos, null);
-        if (h != null && h.size() > 0) return h;
+        FluidStorage h = StorageAccess.fluid(level, pos, null);
+        if (h != null && h.getTanks() > 0) return h;
         for (Direction side : Direction.values()) {
-            h = safeFluid(level, pos, side);
-            if (h != null && h.size() > 0) return h;
+            h = StorageAccess.fluid(level, pos, side);
+            if (h != null && h.getTanks() > 0) return h;
         }
         return null;
     }
 
-    private static ResourceHandler<FluidResource> safeFluid(Level level, BlockPos pos, Direction side) {
-        try {
-            return level.getCapability(Capabilities.Fluid.BLOCK, pos, side);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static EnergyHandler resolveEnergyStorage(Level level, BlockPos pos, Direction hitFace) {
-        if (hitFace != null) {
-            EnergyHandler s = safeEnergy(level, pos, hitFace);
-            if (s != null && s.getCapacityAsLong() > 0) return s;
-        }
-        EnergyHandler s = safeEnergy(level, pos, null);
-        if (s != null && s.getCapacityAsLong() > 0) return s;
-        for (Direction side : Direction.values()) {
-            s = safeEnergy(level, pos, side);
-            if (s != null && s.getCapacityAsLong() > 0) return s;
-        }
-        return null;
-    }
-
-    private static EnergyHandler safeEnergy(Level level, BlockPos pos, Direction side) {
-        try {
-            return level.getCapability(Capabilities.Energy.BLOCK, pos, side);
-        } catch (Throwable ignored) {
-            return null;
-        }
+    private static EnergyStorage resolveEnergyStorage(Level level, BlockPos pos, Direction hitFace) {
+        return StorageAccess.energyBuffer(level, pos, hitFace);
     }
 }

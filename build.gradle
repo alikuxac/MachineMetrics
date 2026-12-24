@@ -5,6 +5,11 @@ plugins {
 subprojects {
     apply plugin: 'java-library'
 
+    // Regression tests are standalone JavaExec tasks wired into check.
+    tasks.withType(Test).configureEach {
+        failOnNoDiscoveredTests = false
+    }
+
     repositories {
         mavenCentral()
         maven { url = 'https://maven.neoforged.net/releases' }

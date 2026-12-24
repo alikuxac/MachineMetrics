@@ -2,12 +2,16 @@ package com.alikuxac.machinemetrics.client;
 
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector.AE2StabilityState;
+import com.alikuxac.machinemetrics.compat.kubejs.KubeJsBridge;
+import com.alikuxac.machinemetrics.compat.kubejs.MetricLine;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
 import com.alikuxac.machinemetrics.compat.infohud.InfoHudDetector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismChemicalInspector;
 import com.alikuxac.machinemetrics.config.ClientConfig;
-import com.alikuxac.machinemetrics.platform.Services;
+import com.alikuxac.machinemetrics.network.RequestTelemetryPayload;
 import com.alikuxac.machinemetrics.platform.Services.ClientSampler;
+import com.alikuxac.machinemetrics.telemetry.RedstoneData;
+import com.alikuxac.machinemetrics.telemetry.GeneratorData;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -19,6 +23,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import com.alikuxac.machinemetrics.platform.network.NetworkPlatform;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -49,10 +54,20 @@ public class TelemetryHudRenderer {
     private static String cachedPinnedMachineName = null;
 
     private static final long LOCAL_SAMPLE_INTERVAL_MS = 100L;
-    private static long lastLocalSampleMs = 0L;
-    private static BlockPos lastLocalSamplePos = null;
-    private static Direction lastLocalSampleFace = null;
-    private static TelemetryData lastLocalSampleData = null;
+    private record LocalSampleKey(BlockPos pos, Direction face) {}
+    private record LocalSample(TelemetryData data, long timeMs) {}
+    private static final java.util.Map<LocalSampleKey, LocalSample> LOCAL_SAMPLES = new java.util.HashMap<>();
+
+    private static TelemetryData sampleLocal(ClientSampler sampler, BlockPos pos, Direction face, long now) {
+        LOCAL_SAMPLES.keySet().removeIf(key -> !key.pos().equals(currentHoverPos) && !PinnedTargetManager.isPinned(key.pos()));
+        LocalSampleKey key = new LocalSampleKey(pos.immutable(), face);
+        LocalSample local = LOCAL_SAMPLES.get(key);
+        if (local == null || now - local.timeMs() >= LOCAL_SAMPLE_INTERVAL_MS) {
+            local = new LocalSample(sampler.sample(pos, face), now);
+            LOCAL_SAMPLES.put(key, local);
+        }
+        return local.data();
+    }
 
     private static int computeConfigSignature() {
         return java.util.Objects.hash(
@@ -69,10 +84,25 @@ public class TelemetryHudRenderer {
                 ClientConfig.COLOR_FLUIDS != null ? ClientConfig.COLOR_FLUIDS.get() : "",
                 ClientConfig.COLOR_CHEMICALS != null ? ClientConfig.COLOR_CHEMICALS.get() : "",
                 ClientConfig.COLOR_KINETIC != null ? ClientConfig.COLOR_KINETIC.get() : "",
+                ClientConfig.COMPACT_NUMBERS.get(),
+                ClientConfig.SHOW_SPEED.get(), ClientConfig.SHOW_ROTATION_DIRECTION.get(),
+                ClientConfig.SHOW_NETWORK_STRESS.get(), ClientConfig.SHOW_HEADROOM.get(), ClientConfig.SHOW_LOCAL_IMPACT.get(),
+                ClientConfig.SHOW_ENERGY_FE.get(), ClientConfig.SHOW_ITEMS_THROUGHPUT.get(),
+                ClientConfig.SHOW_FLUIDS_THROUGHPUT.get(), ClientConfig.SHOW_CHEMICALS_THROUGHPUT.get(),
+                ClientConfig.SHOW_AE2_POWER.get(), ClientConfig.SHOW_AE2_STABILITY.get(), ClientConfig.SHOW_AE2_CHANNELS.get(),
+                ClientConfig.AUTO_HIDE_AE2_CHANNELS_WITH_INFOHUD.get(), ClientConfig.AE2_POWER_UNIT.get(),
+                AE2NetworkInspector.getClientSelectedPowerUnit(), InfoHudDetector.isInfoHudPresent(),
+                ClientConfig.COLOR_ENERGY_POSITIVE.get(), ClientConfig.COLOR_ENERGY_NEGATIVE.get(),
+                ClientConfig.COLOR_AE2_POWER.get(), ClientConfig.COLOR_AE2_BROWNOUT.get(),
+                ClientConfig.COLOR_STORAGE_NORMAL.get(), ClientConfig.COLOR_STORAGE_WARNING.get(), ClientConfig.COLOR_STORAGE_CRITICAL.get(),
+                ClientConfig.COLOR_ETA_NORMAL.get(), ClientConfig.COLOR_ETA_WARNING.get(), ClientConfig.COLOR_ETA_CRITICAL.get(),
+                ClientConfig.STORAGE_WARNING_THRESHOLD.get(), ClientConfig.STORAGE_CRITICAL_THRESHOLD.get(),
+                ClientConfig.ETA_WARNING_THRESHOLD_SECONDS.get(), ClientConfig.ETA_CRITICAL_THRESHOLD_SECONDS.get(),
+                ClientConfig.COLOR_STATE_STARVED.get(), ClientConfig.COLOR_STATE_CLOGGED.get(), ClientConfig.COLOR_STATE_OVERLOADED.get(),
+                ClientConfig.COLOR_REDSTONE_ACTIVE.get(), ClientConfig.COLOR_REDSTONE_IDLE.get(), ClientConfig.COLOR_REDSTONE_LOCKED.get(),
                 ClientConfig.SHOW_TARGETED_FACE_IO != null && ClientConfig.SHOW_TARGETED_FACE_IO.get(),
-                ClientConfig.COLOR_IO_INPUT != null ? ClientConfig.COLOR_IO_INPUT.get() : "",
-                ClientConfig.COLOR_IO_OUTPUT != null ? ClientConfig.COLOR_IO_OUTPUT.get() : "",
-                ClientConfig.COLOR_IO_BIDIRECTIONAL != null ? ClientConfig.COLOR_IO_BIDIRECTIONAL.get() : ""
+                ClientConfig.SHOW_REDSTONE != null && ClientConfig.SHOW_REDSTONE.get(),
+                ClientConfig.REQUIRE_INSPECTION_ITEM != null && ClientConfig.REQUIRE_INSPECTION_ITEM.get()
         );
     }
 
@@ -100,13 +130,24 @@ public class TelemetryHudRenderer {
                 data.targetedFace(),
                 data.targetedIo(),
                 data.targetedState(),
-                Float.floatToIntBits(data.targetedThroughput())
+                data.targetedThroughput(),
+                data.redstoneData(),
+                data.recipeData(),
+                data.generatorData(),
+                data.kineticStress(), data.kineticCapacity(), data.kineticBlockStress(), data.kineticDirection(),
+                data.fluidAmount(), data.fluidCapacity(), data.fluidName(),
+                data.chemicalAmount(), data.chemicalCapacity(), data.chemicalName(),
+                data.aePowerRate(), data.aePowerDrain(), data.aeSubnetDrain(), data.aeSubnetCount(),
+                data.aeStoredPower(), data.aeMaxPower(), data.aeStabilityState(), data.aeIsCreative(),
+                data.aeUsedChannels(), data.aeMaxChannels(), data.logisticsFlags()
         );
     }
 
     private static List<HudLine> getCachedLines(String machineName, TelemetryData data, MetricResolver.EtaResult eta,
                                                 BlockPos pos, Direction face) {
-        int dataSig = computeDataSignature(data);
+        long recipeEta = ClientTelemetryCache.getRecipeEta(pos, data);
+        var rates = ClientTelemetryCache.getLiveRates(pos, data);
+        int dataSig = java.util.Objects.hash(computeDataSignature(data), machineName, eta, recipeEta, rates);
         int configSig = computeConfigSignature();
         if (cachedLines != null
                 && pos != null && pos.equals(cachedLinesPos)
@@ -115,7 +156,7 @@ public class TelemetryHudRenderer {
                 && configSig == cachedLinesConfigSig) {
             return cachedLines;
         }
-        List<HudLine> lines = buildHudLines(machineName, data, eta);
+        List<HudLine> lines = buildHudLines(machineName, data, eta, recipeEta, rates);
         cachedLines = lines;
         cachedLinesPos = pos;
         cachedLinesFace = face;
@@ -133,6 +174,20 @@ public class TelemetryHudRenderer {
         cachedPinnedLinesPos = null;
         cachedPinnedLinesFace = null;
         cachedPinnedMachineName = null;
+        LOCAL_SAMPLES.clear();
+    }
+
+    private static List<HudLine> withCustomMetrics(List<HudLine> lines, BlockPos pos, Direction face) {
+        List<MetricLine> custom = KubeJsBridge.collectMetrics(Minecraft.getInstance().level, pos, face);
+        if (custom.isEmpty()) {
+            return lines;
+        }
+        List<HudLine> result = new ArrayList<>(lines);
+        for (MetricLine line : custom) {
+            String text = line.value().isEmpty() ? line.label() : line.label() + ": " + line.value();
+            result.add(new HudLine(Component.literal(text), line.color()));
+        }
+        return result;
     }
 
     private static List<HudLine> attachPinnedBadge(List<HudLine> lines) {
@@ -151,7 +206,9 @@ public class TelemetryHudRenderer {
 
     private static List<HudLine> getCachedPinnedLines(String machineName, TelemetryData data, MetricResolver.EtaResult eta,
                                                       BlockPos pos, Direction face) {
-        int dataSig = computeDataSignature(data);
+        long recipeEta = ClientTelemetryCache.getRecipeEta(pos, data);
+        var rates = ClientTelemetryCache.getLiveRates(pos, data);
+        int dataSig = java.util.Objects.hash(computeDataSignature(data), machineName, eta, recipeEta, rates);
         int configSig = computeConfigSignature();
         if (cachedPinnedLines != null
                 && pos != null && pos.equals(cachedPinnedLinesPos)
@@ -160,7 +217,7 @@ public class TelemetryHudRenderer {
                 && configSig == cachedPinnedLinesConfigSig) {
             return cachedPinnedLines;
         }
-        List<HudLine> rawLines = buildHudLines(machineName, data, eta);
+        List<HudLine> rawLines = buildHudLines(machineName, data, eta, recipeEta, rates);
         List<HudLine> pinnedLines = attachPinnedBadge(rawLines);
         cachedPinnedLines = pinnedLines;
         cachedPinnedLinesPos = pos;
@@ -189,11 +246,13 @@ public class TelemetryHudRenderer {
         }
 
         Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof HudPositionScreen) return;
         if (mc.player == null || mc.level == null || mc.getConnection() == null) {
             return;
         }
 
         PinnedTargetManager.tick(mc);
+        if (!InspectionGate.canInspect(mc.player)) return;
         PinnedTargetManager.pollIfDue(mc);
 
         boolean isPinned = PinnedTargetManager.isPinned();
@@ -209,6 +268,11 @@ public class TelemetryHudRenderer {
                 targetPos = blockHitResult.getBlockPos();
                 hitFace = blockHitResult.getDirection();
             }
+        }
+
+        if (!KubeJsBridge.shouldInspect(mc.player, targetPos)) {
+            targetPos = null;
+            hitFace = null;
         }
 
         long now = System.currentTimeMillis();
@@ -237,8 +301,8 @@ public class TelemetryHudRenderer {
                 lastSentPos = targetPos;
                 lastSentFace = hitFace;
                 try {
-                    if (mc.getConnection() != null && Services.NETWORK_SENDER != null) {
-                        Services.NETWORK_SENDER.sendRequest(targetPos, hitFace);
+                    if (mc.getConnection() != null) {
+                        NetworkPlatform.sendToServer(new RequestTelemetryPayload(targetPos, hitFace, PinnedTargetManager.isPinned(targetPos)));
                     }
                 } catch (Exception ignored) {
                 }
@@ -247,18 +311,20 @@ public class TelemetryHudRenderer {
 
         int pinnedBorderColor = ClientConfig.parseHexColor(ClientConfig.PINNED_BORDER_COLOR, 0xFFFFD700);
 
-        if (targetPos != null && isPinned && targetPos.equals(pinnedPos)) {
+        if (targetPos != null && isPinned && PinnedTargetManager.getTargets().size() == 1 && targetPos.equals(pinnedPos)) {
             TelemetryData data = ClientTelemetryCache.get(targetPos);
-            if (data.isEmpty()) {
-                data = sampler.sample(targetPos, hitFace);
+            if (data.isEmpty() || (data.sampledFace() != null && data.sampledFace() != hitFace)) {
+                data = sampleLocal(sampler, targetPos, hitFace, now);
             }
+            List<HudLine> lines = new ArrayList<>();
             if (data != null && !data.isEmpty()) {
                 String machineName = getCachedMachineName(mc, targetPos);
                 MetricResolver.EtaResult eta = ClientTelemetryCache.getEta(targetPos);
-                List<HudLine> lines = getCachedPinnedLines(machineName, data, eta, targetPos, hitFace);
-                if (!lines.isEmpty()) {
-                    renderAdaptiveHud(graphics, mc, lines, -1, -1, pinnedBorderColor);
-                }
+                lines = getCachedPinnedLines(machineName, data, eta, targetPos, hitFace);
+            }
+            lines = withCustomMetrics(lines, targetPos, hitFace);
+            if (!lines.isEmpty()) {
+                renderAdaptiveHud(graphics, mc, lines, -1, -1, pinnedBorderColor);
             }
             return;
         }
@@ -266,60 +332,101 @@ public class TelemetryHudRenderer {
         int[] hoverBox = null;
         if (targetPos != null) {
             TelemetryData data = ClientTelemetryCache.get(targetPos);
-            if (data.isEmpty()) {
-                boolean sameTarget = targetPos.equals(lastLocalSamplePos) && hitFace == lastLocalSampleFace;
-                if (sameTarget && lastLocalSampleData != null && (now - lastLocalSampleMs) < LOCAL_SAMPLE_INTERVAL_MS) {
-                    data = lastLocalSampleData;
-                } else {
-                    data = sampler.sample(targetPos, hitFace);
-                    lastLocalSampleMs = now;
-                    lastLocalSamplePos = targetPos;
-                    lastLocalSampleFace = hitFace;
-                    lastLocalSampleData = data;
-                }
+            if (data.isEmpty() || (data.sampledFace() != null && data.sampledFace() != hitFace)) {
+                data = sampleLocal(sampler, targetPos, hitFace, now);
             }
 
+            List<HudLine> lines = new ArrayList<>();
             if (data != null && !data.isEmpty()) {
                 String machineName = getCachedMachineName(mc, targetPos);
                 MetricResolver.EtaResult eta = ClientTelemetryCache.getEta(targetPos);
-                List<HudLine> lines = getCachedLines(machineName, data, eta, targetPos, hitFace);
-                if (!lines.isEmpty()) {
-                    hoverBox = renderAdaptiveHud(graphics, mc, lines);
-                }
+                lines = getCachedLines(machineName, data, eta, targetPos, hitFace);
+            }
+            lines = withCustomMetrics(lines, targetPos, hitFace);
+            if (!lines.isEmpty()) {
+                hoverBox = renderAdaptiveHud(graphics, mc, lines);
             }
         }
 
-        if (isPinned) {
-            TelemetryData pinnedData = ClientTelemetryCache.get(pinnedPos);
-            if (pinnedData.isEmpty()) {
-                pinnedData = sampler.sample(pinnedPos, pinnedFace);
-            }
-            if (pinnedData != null && !pinnedData.isEmpty()) {
-                String pinnedName = PinnedTargetManager.getPinnedMachineName();
-                if (pinnedName == null) {
-                    pinnedName = getCachedMachineName(mc, pinnedPos);
+        if (isPinned && (PinnedTargetManager.getTargets().size() > 1
+                || KubeJsBridge.shouldInspect(mc.player, pinnedPos))) {
+            List<HudLine> pinnedLines;
+            if (PinnedTargetManager.getTargets().size() > 1) {
+                pinnedLines = buildWatchlistLines(mc, sampler, now);
+            } else {
+                TelemetryData pinnedData = ClientTelemetryCache.get(pinnedPos);
+                if (pinnedData.isEmpty() || (pinnedData.sampledFace() != null && pinnedData.sampledFace() != pinnedFace)) {
+                    pinnedData = sampleLocal(sampler, pinnedPos, pinnedFace, now);
                 }
-                MetricResolver.EtaResult eta = ClientTelemetryCache.getEta(pinnedPos);
-                List<HudLine> pinnedLines = getCachedPinnedLines(pinnedName, pinnedData, eta, pinnedPos, pinnedFace);
-                if (!pinnedLines.isEmpty()) {
-                    if (hoverBox != null) {
-                        ClientConfig.HudAnchor anchor = ClientConfig.HUD_ANCHOR != null ? ClientConfig.HUD_ANCHOR.get() : ClientConfig.HudAnchor.TOP_LEFT;
-                        int pinnedX = hoverBox[0];
-                        int pinnedY;
-                        if (anchor == ClientConfig.HudAnchor.BOTTOM_LEFT || anchor == ClientConfig.HudAnchor.BOTTOM_RIGHT) {
-                            Font font = mc.font;
-                            int pBoxHeight = (pinnedLines.size() * (font.lineHeight + 3)) + 10;
-                            pinnedY = hoverBox[1] - pBoxHeight - 6;
-                        } else {
-                            pinnedY = hoverBox[1] + hoverBox[3] + 6;
-                        }
-                        renderAdaptiveHud(graphics, mc, pinnedLines, pinnedX, pinnedY, pinnedBorderColor);
-                    } else {
-                        renderAdaptiveHud(graphics, mc, pinnedLines, -1, -1, pinnedBorderColor);
+                pinnedLines = new ArrayList<>();
+                if (pinnedData != null && !pinnedData.isEmpty()) {
+                    String pinnedName = PinnedTargetManager.getPinnedMachineName();
+                    if (pinnedName == null) {
+                        pinnedName = getCachedMachineName(mc, pinnedPos);
                     }
+                    MetricResolver.EtaResult eta = ClientTelemetryCache.getEta(pinnedPos);
+                    pinnedLines = getCachedPinnedLines(pinnedName, pinnedData, eta, pinnedPos, pinnedFace);
+                }
+                pinnedLines = withCustomMetrics(pinnedLines, pinnedPos, pinnedFace);
+            }
+            if (!pinnedLines.isEmpty()) {
+                if (hoverBox != null) {
+                    ClientConfig.HudAnchor anchor = ClientConfig.HUD_ANCHOR != null ? ClientConfig.HUD_ANCHOR.get() : ClientConfig.HudAnchor.TOP_LEFT;
+                    int pinnedX = hoverBox[0];
+                    int pinnedY;
+                    if (anchor == ClientConfig.HudAnchor.BOTTOM_LEFT || anchor == ClientConfig.HudAnchor.BOTTOM_RIGHT) {
+                        Font font = mc.font;
+                        float scale = ClientConfig.HUD_SCALE != null ? ClientConfig.HUD_SCALE.get().floatValue() : 1.0f;
+                        int pBoxHeight = Math.round(((pinnedLines.size() * (font.lineHeight + 3)) + 10) * scale);
+                        pinnedY = hoverBox[1] - pBoxHeight - 6;
+                    } else {
+                        pinnedY = hoverBox[1] + hoverBox[3] + 6;
+                    }
+                    renderAdaptiveHud(graphics, mc, pinnedLines, pinnedX, pinnedY, pinnedBorderColor);
+                } else {
+                    renderAdaptiveHud(graphics, mc, pinnedLines, -1, -1, pinnedBorderColor);
                 }
             }
         }
+    }
+
+    private static List<HudLine> buildWatchlistLines(Minecraft mc, ClientSampler sampler, long now) {
+        List<HudLine> lines = new ArrayList<>();
+        lines.add(new HudLine(Component.translatable("machinemetrics.pin.watchlist"),
+                ClientConfig.parseHexColor(ClientConfig.COLOR_HEADER, 0x00FFCC)));
+        for (var target : PinnedTargetManager.getTargets()) {
+            if (!KubeJsBridge.shouldInspect(mc.player, target.pos())) continue;
+            TelemetryData data = ClientTelemetryCache.get(target.pos());
+            if (data.isEmpty()) {
+                data = sampleLocal(sampler, target.pos(), target.face(), now);
+            }
+            boolean missing = data == null || data.isEmpty();
+            var state = missing ? null : data.bottleneckState();
+            boolean bottleneck = state == TelemetryData.BottleneckState.STARVED
+                    || state == TelemetryData.BottleneckState.CLOGGED || state == TelemetryData.BottleneckState.OVERLOADED;
+            Component status = missing ? Component.translatable("machinemetrics.pin.unavailable")
+                    : MetricResolver.getMachineStateComponent(data);
+            MutableComponent row = Component.literal(bottleneck ? "! " : "  ")
+                    .append(target.machineName() + " (" + target.pos().toShortString() + ") | ")
+                    .append(status);
+            if (bottleneck) row.withStyle(ChatFormatting.BOLD);
+            int color = !missing && data.recipeData() != null && data.recipeData().isStalled()
+                    ? MetricResolver.getRecipeColor(data) : bottleneck ? 0xFFFFAA55 : 0xFFCCCCCC;
+            lines.add(new HudLine(row, color));
+        }
+        return lines.size() > 1 ? lines : List.of();
+    }
+
+    static void addRecipeLine(List<HudLine> lines, TelemetryData data, long etaSeconds) {
+        HudLine line = recipeLine(data, etaSeconds);
+        if (line != null) lines.add(line);
+    }
+
+    static HudLine recipeLine(TelemetryData data, long etaSeconds) {
+        if (data.recipeData() == null || !data.recipeData().hasProgress()) return null;
+        Component text = Component.translatable("machinemetrics.metrics.recipe_progress")
+                .append(": " + MetricResolver.formatRecipeProgress(data.recipeData(), etaSeconds));
+        return new HudLine(text, MetricResolver.getRecipeColor(data));
     }
 
     public static List<HudLine> buildHudLines(String machineName, TelemetryData data) {
@@ -327,18 +434,107 @@ public class TelemetryHudRenderer {
     }
 
     public static List<HudLine> buildHudLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta) {
+        return buildHudLines(machineName, data, cachedEta, -1);
+    }
+
+    public static List<HudLine> buildHudLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta, long recipeEta) {
+        return buildHudLines(machineName, data, cachedEta, recipeEta, ClientTelemetryCache.LiveRates.EMPTY);
+    }
+
+    public static List<HudLine> buildHudLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta,
+                                             long recipeEta, ClientTelemetryCache.LiveRates rates) {
+        boolean compact = ClientConfig.COMPACT_MODE != null && ClientConfig.COMPACT_MODE.get();
+        List<HudLine> lines = new ArrayList<>(buildMetricLines(machineName, data, cachedEta, recipeEta));
+        addNetChangeLine(lines, data, rates, compact);
+        return lines;
+    }
+
+    static void addNetChangeLine(List<HudLine> lines, TelemetryData data, ClientTelemetryCache.LiveRates rates, boolean compact) {
+        Component text = netChangeComponent(data, rates, compact);
+        if (text != null) lines.add(new HudLine(text, 0xDDDDDD));
+    }
+
+    private static Component netChangeComponent(TelemetryData data, ClientTelemetryCache.LiveRates rates, boolean compact) {
+        List<String> changes = new ArrayList<>();
+        if (showNetRate(rates.itemsPerSecond(), compact) && !data.isItemsDisabledByServer()
+                && (ClientConfig.SHOW_ITEMS_THROUGHPUT == null || ClientConfig.SHOW_ITEMS_THROUGHPUT.get())) {
+            changes.add(formatSignedRate(rates.itemsPerSecond(), "items/s"));
+        }
+        if (showNetRate(rates.fluidPerTick(), compact) && !data.isFluidsDisabledByServer()
+                && (ClientConfig.SHOW_FLUIDS_THROUGHPUT == null || ClientConfig.SHOW_FLUIDS_THROUGHPUT.get())) {
+            changes.add(formatSignedRate(rates.fluidPerTick(), "mB/t"));
+        }
+        if (showNetRate(rates.energyPerTick(), compact) && !data.isEnergyDisabledByServer()
+                && (ClientConfig.SHOW_ENERGY_FE == null || ClientConfig.SHOW_ENERGY_FE.get())) {
+            changes.add(formatSignedRate(rates.energyPerTick(), "FE/t"));
+        }
+        return changes.isEmpty() ? null : Component.translatable("machinemetrics.metrics.net_change")
+                .append(": " + String.join(" | ", changes));
+    }
+
+    private static String formatSignedRate(float rate, String unit) {
+        return (rate > 0 ? "+" : "") + MetricResolver.formatCompactNumber(rate) + " " + unit;
+    }
+
+    private static boolean showNetRate(Float rate, boolean compact) {
+        return rate != null && (!compact || Float.isFinite(rate) && Math.abs(rate) > 0.001f);
+    }
+
+    private static void addGeneratorLines(List<HudLine> lines, TelemetryData data) {
+        GeneratorData generator = data.generatorData();
+        if (generator == null || data.isEnergyDisabledByServer()
+                || (ClientConfig.SHOW_ENERGY_FE != null && !ClientConfig.SHOW_ENERGY_FE.get())) return;
+        int color = ClientConfig.parseHexColor(ClientConfig.COLOR_ENERGY_POSITIVE, 0x69F0AE);
+        if (generator.productionJoulesPerTick() >= 0) {
+            lines.add(new HudLine(Component.translatable("machinemetrics.metrics.generator.production")
+                    .append(": " + MetricResolver.formatCompactNumber(generator.productionJoulesPerTick()) + " J/t"), color));
+        }
+        if (generator.temperatureKelvin() >= 0) {
+            lines.add(new HudLine(Component.translatable("machinemetrics.metrics.generator.temperature")
+                    .append(": " + MetricResolver.formatCompactNumber((float) generator.temperatureKelvin()) + " K"), color));
+        }
+        if (generator.energyStoredJoules() >= 0 && generator.energyCapacityJoules() > 0) {
+            lines.add(new HudLine(Component.translatable("machinemetrics.metrics.generator.energy")
+                    .append(": " + MetricResolver.formatCompactNumber(generator.energyStoredJoules())
+                            + " / " + MetricResolver.formatCompactNumber(generator.energyCapacityJoules()) + " J"), color));
+        }
+    }
+
+    private static List<HudLine> buildMetricLines(String machineName, TelemetryData data, MetricResolver.EtaResult cachedEta, long recipeEta) {
         List<HudLine> lines = new ArrayList<>();
 
         boolean isCompact = ClientConfig.COMPACT_MODE != null && ClientConfig.COMPACT_MODE.get();
         if (isCompact) {
-            String template = ClientConfig.COMPACT_TEMPLATE != null ? ClientConfig.COMPACT_TEMPLATE.get() : "{name} | {speed} RPM {dir} | {stress}/{cap} SU ({load_pct}%) | {state}";
-            MetricResolver.EtaResult eta = cachedEta != null && cachedEta.hasEta() ? cachedEta : MetricResolver.calculateEta(
+            String template = ClientConfig.COMPACT_TEMPLATE != null ? ClientConfig.COMPACT_TEMPLATE.get() : MetricResolver.DEFAULT_COMPACT_TEMPLATE;
+            boolean adaptiveDefault = MetricResolver.DEFAULT_COMPACT_TEMPLATE.equals(template) || MetricResolver.LEGACY_COMPACT_TEMPLATE.equals(template);
+            boolean adaptive = adaptiveDefault || template.contains("{summary}");
+            MetricResolver.EtaResult eta = cachedEta != null && (adaptive || cachedEta.hasEta()) ? cachedEta : MetricResolver.calculateEta(
                     data.storageCurrent(),
                     data.storageMax(),
                     data.netRate(),
                     data.isStorageInfinite(),
                     data.isStorageDraining()
             );
+            int headerColor = ClientConfig.parseHexColor(ClientConfig.COLOR_HEADER, 0x00FFCC);
+            if (adaptive) {
+                Component summary = CompactHudSummary.build(data, eta);
+                MutableComponent resolved = Component.empty();
+                if (adaptiveDefault) {
+                    boolean showTitle = (ClientConfig.SHOW_MACHINE_TITLE == null || ClientConfig.SHOW_MACHINE_TITLE.get())
+                            && !((ClientConfig.AUTO_HIDE_TITLE_WITH_INFO_MODS == null || ClientConfig.AUTO_HIDE_TITLE_WITH_INFO_MODS.get()) && InfoHudDetector.isInfoHudPresent());
+                    if (showTitle) resolved.append(Component.literal(machineName != null ? machineName : Component.translatable("machinemetrics.hud.title").getString()));
+                    CompactHudSummary.append(resolved, summary);
+                } else {
+                    String[] parts = template.split(java.util.regex.Pattern.quote("{summary}"), -1);
+                    for (int i = 0; i < parts.length; i++) {
+                        resolved.append(MetricResolver.resolveTemplate(parts[i], machineName, data, eta));
+                        if (i < parts.length - 1) resolved.append(summary);
+                    }
+                }
+                if (!resolved.getString().isBlank()) lines.add(new HudLine(resolved, headerColor));
+                addRecipeLine(lines, data, recipeEta);
+                return lines;
+            }
             String resolved = MetricResolver.resolveTemplate(template, machineName, data, eta);
             if (data.hasStorage() && !template.contains("{storage}")) {
                 boolean showCap = ClientConfig.SHOW_STORAGE_CAPACITY == null || ClientConfig.SHOW_STORAGE_CAPACITY.get();
@@ -351,8 +547,8 @@ public class TelemetryHudRenderer {
                     resolved = resolved + " | " + MetricResolver.formatCompactEta(eta);
                 }
             }
-            int headerColor = ClientConfig.parseHexColor(ClientConfig.COLOR_HEADER, 0x00FFCC);
             lines.add(new HudLine(Component.literal(resolved), headerColor));
+            addRecipeLine(lines, data, recipeEta);
             return lines;
         }
 
@@ -379,7 +575,20 @@ public class TelemetryHudRenderer {
             Component stateComp = null;
 
             if (showBadge) {
-                if (data.hasAe2Network() && !data.isAe2DisabledByServer()) {
+                if (data.hasRedstone() && !data.isRedstoneDisabledByServer()) {
+                    RedstoneData rs = data.redstoneData();
+                    stateComp = switch (rs.type()) {
+                        case WIRE -> Component.literal("PWR: " + rs.power()).withStyle(rs.power() > 0 ? ChatFormatting.RED : ChatFormatting.DARK_RED, ChatFormatting.BOLD);
+                        case REPEATER -> rs.locked()
+                                ? Component.literal("🔒 LOCKED").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                                : Component.literal(rs.delay() + "T " + (rs.powered() ? "ON" : "OFF")).withStyle(rs.powered() ? ChatFormatting.RED : ChatFormatting.GRAY, ChatFormatting.BOLD);
+                        case COMPARATOR -> Component.literal(rs.comparatorMode() == RedstoneData.MODE_SUBTRACT ? "SUBTRACT" : "COMPARE").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD);
+                        case CRAFTER -> rs.crafting()
+                                ? Component.literal("CRAFTING").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
+                                : (rs.powered() ? Component.literal("TRIGGERED").withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD) : Component.literal("IDLE").withStyle(ChatFormatting.GRAY));
+                        case COPPER_BULB -> Component.literal(rs.lit() ? "💡 LIT" : "UNLIT").withStyle(rs.lit() ? ChatFormatting.YELLOW : ChatFormatting.GRAY, ChatFormatting.BOLD);
+                    };
+                } else if (data.hasAe2Network() && !data.isAe2DisabledByServer()) {
                     AE2StabilityState stab = AE2StabilityState.fromOrdinal(data.aeStabilityState());
                     stateComp = switch (stab) {
                         case BROWNOUT -> Component.translatable("machinemetrics.ae2.state.brownout").withStyle(ChatFormatting.RED, ChatFormatting.BOLD);
@@ -388,9 +597,14 @@ public class TelemetryHudRenderer {
                         case CREATIVE -> Component.translatable("machinemetrics.ae2.state.creative").withStyle(ChatFormatting.GOLD);
                         case STABLE -> Component.translatable("machinemetrics.ae2.state.stable").withStyle(ChatFormatting.GREEN);
                     };
+                } else if (data.generatorData() != null && !data.isEnergyDisabledByServer()
+                        && (ClientConfig.SHOW_ENERGY_FE == null || ClientConfig.SHOW_ENERGY_FE.get())) {
+                    stateComp = Component.translatable(data.generatorData().active()
+                            ? "machinemetrics.metrics.generator.active" : "machinemetrics.metrics.generator.inactive")
+                            .withStyle(data.generatorData().active() ? ChatFormatting.GREEN : ChatFormatting.GRAY);
                 } else if (data.bottleneckState() != null) {
                     if (!suppressZeroRates || data.bottleneckState() != TelemetryData.BottleneckState.IDLE) {
-                        stateComp = MetricResolver.getStateComponent(data.bottleneckState());
+                        stateComp = MetricResolver.getMachineStateComponent(data);
                     }
                 }
             }
@@ -417,6 +631,8 @@ public class TelemetryHudRenderer {
         }
 
         Component disabledServerComp = Component.translatable("machinemetrics.metrics.disabled_by_server");
+        addRecipeLine(lines, data, recipeEta);
+        addGeneratorLines(lines, data);
         int disabledColor = 0xFF6666;
 
         boolean isCreateInstalled = CreateKineticInspector.isCreateLoaded();
@@ -453,18 +669,12 @@ public class TelemetryHudRenderer {
                     float stress = data.kineticStress();
                     float cap = data.kineticCapacity();
                     String suUnit = Component.translatable("machinemetrics.metrics.unit.su").getString();
-                    String stressStr;
-                    if (cap > 0.001f) {
+                    String stressStr = String.format(": %s / %s %s",
+                            MetricResolver.formatCompactNumber(stress),
+                            MetricResolver.formatCompactNumber(cap), suUnit);
+                    if (cap > 0f) {
                         float pct = (stress / cap) * 100f;
-                        stressStr = String.format(": %s / %s %s (%.0f%%)",
-                                MetricResolver.formatCompactNumber(stress),
-                                MetricResolver.formatCompactNumber(cap),
-                                suUnit,
-                                pct);
-                    } else if (stress > 0.001f) {
-                        stressStr = String.format(": %s %s", MetricResolver.formatCompactNumber(stress), suUnit);
-                    } else {
-                        stressStr = String.format(": 0 %s", suUnit);
+                        stressStr += String.format(" (%.0f%%)", pct);
                     }
                     Component networkComp = Component.translatable("machinemetrics.metrics.network").append(Component.literal(stressStr));
                     int stressColor = data.bottleneckState() == TelemetryData.BottleneckState.OVERLOADED ?
@@ -473,7 +683,7 @@ public class TelemetryHudRenderer {
                 }
 
                 boolean showHeadroom = ClientConfig.SHOW_HEADROOM == null || ClientConfig.SHOW_HEADROOM.get();
-                if (showHeadroom && data.kineticCapacity() > 0.001f) {
+                if (showHeadroom) {
                     float headroom = Math.max(0f, data.kineticCapacity() - data.kineticStress());
                     String suUnit = Component.translatable("machinemetrics.metrics.unit.su").getString();
                     Component headroomComp = Component.translatable("machinemetrics.metrics.headroom")
@@ -753,8 +963,92 @@ public class TelemetryHudRenderer {
             }
         }
 
-        if (ClientConfig.SHOW_TARGETED_FACE_IO != null && ClientConfig.SHOW_TARGETED_FACE_IO.get()
-                && data.targetedFace() != null && data.targetedIo() != null && data.targetedIo() != com.alikuxac.machinemetrics.telemetry.DirectionalIo.NONE) {
+        boolean showRedstone = ClientConfig.SHOW_REDSTONE == null || ClientConfig.SHOW_REDSTONE.get();
+        if (showRedstone && data.hasRedstone()) {
+            if (data.isRedstoneDisabledByServer()) {
+                Component rsComp = Component.translatable("machinemetrics.metrics.redstone")
+                        .append(Component.literal(": [")).append(disabledServerComp).append(Component.literal("]"));
+                lines.add(new HudLine(rsComp, disabledColor));
+            } else {
+                int activeColor = ClientConfig.parseHexColor(ClientConfig.COLOR_REDSTONE_ACTIVE, 0xFF2222);
+                int idleColor = ClientConfig.parseHexColor(ClientConfig.COLOR_REDSTONE_IDLE, 0x882222);
+                int lockedColor = ClientConfig.parseHexColor(ClientConfig.COLOR_REDSTONE_LOCKED, 0xFFAA00);
+                RedstoneData rs = data.redstoneData();
+
+                switch (rs.type()) {
+                    case WIRE -> {
+                        Component powerComp = Component.translatable("machinemetrics.metrics.redstone.power")
+                                .append(Component.literal(String.format(": %d / 15", rs.power())));
+                        lines.add(new HudLine(powerComp, rs.power() > 0 ? activeColor : idleColor));
+                    }
+                    case REPEATER -> {
+                        Component delayComp = Component.translatable("machinemetrics.metrics.redstone.delay")
+                                .append(Component.literal(String.format(": %d ticks (%d gt)", rs.delay(), rs.delay() * 2)));
+                        lines.add(new HudLine(delayComp, rs.powered() ? activeColor : idleColor));
+
+                        if (rs.locked()) {
+                            Component lockedComp = Component.literal("🔒 ")
+                                    .append(Component.translatable("machinemetrics.metrics.redstone.locked"));
+                            lines.add(new HudLine(lockedComp, lockedColor));
+                        }
+                    }
+                    case COMPARATOR -> {
+                        String modeStr = rs.comparatorMode() == RedstoneData.MODE_SUBTRACT ? "SUBTRACT" : "COMPARE";
+                        Component modeComp = Component.translatable("machinemetrics.metrics.redstone.mode")
+                                .append(Component.literal(": " + modeStr));
+                        lines.add(new HudLine(modeComp, activeColor));
+
+                        Component outComp = Component.translatable("machinemetrics.metrics.redstone.output")
+                                .append(Component.literal(String.format(": %d / 15", rs.power())));
+                        lines.add(new HudLine(outComp, rs.power() > 0 ? activeColor : idleColor));
+
+                        Component expComp = Component.translatable("machinemetrics.metrics.redstone.expected")
+                                .append(Component.literal(String.format(": %d / 15 (Source: %d, Side: %d)", rs.expectedOutput(), rs.signalSource(), rs.maxSideSignal())));
+                        lines.add(new HudLine(expComp, 0x4FC3F7));
+                    }
+                    case CRAFTER -> {
+                        String statusStr = rs.crafting() ? "Crafting" : (rs.powered() ? "Triggered" : "Idle");
+                        Component stateLine = Component.translatable("machinemetrics.metrics.crafter.status")
+                                .append(Component.literal(": " + statusStr));
+                        lines.add(new HudLine(stateLine, rs.crafting() ? 0x55FF55 : (rs.powered() ? 0xFFFF55 : 0xAAAAAA)));
+
+                        if (rs.craftingTicksRemaining() > 0) {
+                            Component cooldownLine = Component.translatable("machinemetrics.metrics.crafter.cooldown",
+                                    rs.craftingProgressPercent(), rs.craftingTicksRemaining(), RedstoneData.CRAFTER_COOLDOWN_TICKS);
+                            lines.add(new HudLine(cooldownLine, 0x55FF55));
+                        }
+
+                        int disabled = rs.countDisabledSlots();
+                        int occupied = rs.countOccupiedSlots();
+                        int activeSlots = 9 - disabled;
+
+                        Component slotLine = Component.translatable("machinemetrics.metrics.crafter.slots")
+                                .append(Component.literal(String.format(": %d / %d active filled (%d disabled)", occupied, activeSlots, disabled)));
+                        lines.add(new HudLine(slotLine, disabled > 0 ? 0xFFA726 : 0x4FC3F7));
+
+                        Component signalLine = Component.translatable("machinemetrics.metrics.redstone.output")
+                                .append(Component.literal(String.format(": %d / 9", rs.power())));
+                        lines.add(new HudLine(signalLine, rs.power() > 0 ? activeColor : idleColor));
+                    }
+                    case COPPER_BULB -> {
+                        Component stateLine = Component.translatable("machinemetrics.metrics.copper_bulb.state")
+                                .append(Component.literal(rs.lit() ? ": LIT (ON)" : ": UNLIT (OFF)"));
+                        lines.add(new HudLine(stateLine, rs.lit() ? 0xFFFF55 : 0x888888));
+
+                        Component inputLine = Component.translatable("machinemetrics.metrics.copper_bulb.input")
+                                .append(Component.literal(rs.powered() ? ": POWERED (ACTIVE)" : ": UNPOWERED (IDLE)"));
+                        lines.add(new HudLine(inputLine, rs.powered() ? activeColor : idleColor));
+
+                        Component modeLine = Component.literal("🔄 ")
+                                .append(Component.translatable("machinemetrics.metrics.copper_bulb.t_flip_flop"));
+                        lines.add(new HudLine(modeLine, 0xCE93D8));
+                    }
+                }
+            }
+        }
+
+        boolean showTargetedFace = ClientConfig.SHOW_TARGETED_FACE_IO == null || ClientConfig.SHOW_TARGETED_FACE_IO.get();
+        if (showTargetedFace && data.targetedFace() != null && data.targetedIo() != null && data.targetedIo() != com.alikuxac.machinemetrics.telemetry.DirectionalIo.NONE) {
             int ioColor = switch (data.targetedIo()) {
                 case INPUT -> ClientConfig.parseHexColor(ClientConfig.COLOR_IO_INPUT, 0x4FC3F7);
                 case OUTPUT -> ClientConfig.parseHexColor(ClientConfig.COLOR_IO_OUTPUT, 0xFFA726);
@@ -762,23 +1056,23 @@ public class TelemetryHudRenderer {
                 default -> 0xFFFFFF;
             };
 
-            MutableComponent faceBadge = Component.literal("▶ [")
+            MutableComponent faceLine = Component.literal("▶ [")
                     .append(Component.literal(data.targetedFace().getName().toUpperCase()).withStyle(ChatFormatting.BOLD))
                     .append(Component.literal("] ["))
                     .append(MetricResolver.getDirectionalIoComponent(data.targetedIo()))
                     .append(Component.literal("]"));
 
-            StringBuilder valSb = new StringBuilder();
             if (data.targetedThroughput() > 0.001f) {
-                valSb.append(String.format(" %.1f/s", data.targetedThroughput()));
+                faceLine.append(Component.literal(String.format(" • %.1f/s", data.targetedThroughput())));
             }
+
             if (data.targetedState() != null
                     && data.targetedState() != TelemetryData.BottleneckState.IDLE
                     && data.targetedState() != TelemetryData.BottleneckState.OPTIMAL) {
-                valSb.append(" [").append(MetricResolver.getStateComponent(data.targetedState()).getString()).append("]");
+                faceLine.append(Component.literal(" [")).append(MetricResolver.getStateComponent(data.targetedState())).append(Component.literal("]"));
             }
-            faceBadge.append(Component.literal(valSb.toString()));
-            lines.add(new HudLine(faceBadge, ioColor));
+
+            lines.add(new HudLine(faceLine, ioColor));
         }
 
         boolean showSides = ClientConfig.SHOW_SIDES == null || ClientConfig.SHOW_SIDES.get();
@@ -828,9 +1122,9 @@ public class TelemetryHudRenderer {
                 }
             }
 
-            boolean canGroupAll = (activeItemSides.isEmpty() || (activeItemSides.size() > 1 && allItemRatesEqual)) &&
-                                  (activeFluidSides.isEmpty() || (activeFluidSides.size() > 1 && allFluidRatesEqual)) &&
-                                  (activeChemicalSides.isEmpty() || (activeChemicalSides.size() > 1 && allChemicalRatesEqual)) &&
+            boolean canGroupAll = (activeItemSides.isEmpty() || (activeItemSides.size() == 6 && allItemRatesEqual)) &&
+                                  (activeFluidSides.isEmpty() || (activeFluidSides.size() == 6 && allFluidRatesEqual)) &&
+                                  (activeChemicalSides.isEmpty() || (activeChemicalSides.size() == 6 && allChemicalRatesEqual)) &&
                                   (!activeItemSides.isEmpty() || !activeFluidSides.isEmpty() || !activeChemicalSides.isEmpty());
 
             if (canGroupAll) {
@@ -855,7 +1149,7 @@ public class TelemetryHudRenderer {
 
                     boolean isTargetedFace = data.targetedFace() != null && dir == data.targetedFace();
                     boolean hasTargetedIo = isTargetedFace && (data.targetedThroughput() > 0.001f
-                            || itemVal > 0.01f || fluidVal > 0.01f || (chemVal > 0.01f && isMekanismInstalled));
+                            || itemVal > 0.01f || fluidVal > 0.01f || chemVal > 0.01f);
                     if (hasTargetedIo) {
                         continue;
                     }
@@ -923,11 +1217,11 @@ public class TelemetryHudRenderer {
         return new int[]{x, y};
     }
 
-    private static int[] renderAdaptiveHud(GuiGraphicsExtractor graphics, Minecraft mc, List<HudLine> lines) {
+    public static int[] renderAdaptiveHud(GuiGraphicsExtractor graphics, Minecraft mc, List<HudLine> lines) {
         return renderAdaptiveHud(graphics, mc, lines, -1, -1, -1);
     }
 
-    private static int[] renderAdaptiveHud(GuiGraphicsExtractor graphics, Minecraft mc, List<HudLine> lines, int forcedX, int forcedY, int customBorderColor) {
+    public static int[] renderAdaptiveHud(GuiGraphicsExtractor graphics, Minecraft mc, List<HudLine> lines, int forcedX, int forcedY, int overrideBorderColor) {
         Font font = mc.font;
         int maxLineWidth = 0;
         for (HudLine line : lines) {
@@ -947,24 +1241,42 @@ public class TelemetryHudRenderer {
         int screenWidth = mc.getWindow().getGuiScaledWidth();
         int screenHeight = mc.getWindow().getGuiScaledHeight();
 
+        float scale = ClientConfig.HUD_SCALE != null ? ClientConfig.HUD_SCALE.get().floatValue() : 1.0f;
+
         int renderX;
         int renderY;
         if (forcedX >= 0 && forcedY >= 0) {
             renderX = forcedX;
             renderY = forcedY;
         } else {
-            int[] coords = calculateRenderCoordinates(boxWidth, boxHeight, screenWidth, screenHeight);
+            int[] coords = calculateRenderCoordinates(Math.round(boxWidth * scale), Math.round(boxHeight * scale), screenWidth, screenHeight);
             renderX = coords[0];
             renderY = coords[1];
         }
 
-        float scale = getHudScale();
+        if (ClientConfig.SMART_INFOHUD_OFFSET != null && ClientConfig.SMART_INFOHUD_OFFSET.get()
+                && !(mc.screen instanceof HudPositionScreen)) {
+            ClientConfig.HudAnchor anchor = ClientConfig.HUD_ANCHOR != null ? ClientConfig.HUD_ANCHOR.get() : ClientConfig.HudAnchor.TOP_LEFT;
+            boolean dockAtTop = scale < 1.0f && !(forcedX >= 0 && forcedY >= 0)
+                    && (anchor == ClientConfig.HudAnchor.TOP_LEFT || anchor == ClientConfig.HudAnchor.TOP_RIGHT);
+            int[] adjusted = InfoHudDetector.applySmartOffset(renderX, renderY,
+                    Math.round(boxWidth * scale), Math.round(boxHeight * scale), screenWidth, screenHeight, dockAtTop);
+            renderX = adjusted[0];
+            renderY = adjusted[1];
+        }
 
         graphics.pose().pushMatrix();
-        applyHudScale(graphics, renderX, renderY, scale);
+        if (scale != 1.0f) {
+            graphics.pose().translate(renderX, renderY);
+            graphics.pose().scale(scale, scale);
+            graphics.pose().translate(-renderX, -renderY);
+        }
 
-        int bgColor = ClientConfig.parseHexColor(ClientConfig.BACKGROUND_COLOR, 0x90000000);
-        int borderColor = customBorderColor != -1 ? customBorderColor : ClientConfig.parseHexColor(ClientConfig.BORDER_COLOR, 0xFF00FFCC);
+        int bgColor = HudDisplayFormatting.applyOpacity(
+                ClientConfig.parseHexColor(ClientConfig.BACKGROUND_COLOR, 0x90000000),
+                ClientConfig.BACKGROUND_OPACITY != null ? ClientConfig.BACKGROUND_OPACITY.get() : 144);
+        int borderColor = overrideBorderColor != -1 ? overrideBorderColor
+                : ClientConfig.parseHexColor(ClientConfig.BORDER_COLOR, 0xFF00FFCC);
 
         graphics.fill(renderX, renderY, renderX + boxWidth, renderY + boxHeight, bgColor);
         graphics.outline(renderX, renderY, boxWidth, boxHeight, borderColor);
@@ -976,19 +1288,7 @@ public class TelemetryHudRenderer {
         }
 
         graphics.pose().popMatrix();
-        return new int[]{renderX, renderY, boxWidth, boxHeight};
-    }
 
-    public static float getHudScale() {
-        return ClientConfig.HUD_SCALE != null ? ClientConfig.HUD_SCALE.get().floatValue() : 1.0f;
-    }
-
-    public static void applyHudScale(GuiGraphicsExtractor graphics, int originX, int originY, float scale) {
-        if (graphics == null || scale == 1.0f) {
-            return;
-        }
-        graphics.pose().translate(originX, originY);
-        graphics.pose().scale(scale, scale);
-        graphics.pose().translate(-originX, -originY);
+        return new int[]{renderX, renderY, Math.round(boxWidth * scale), Math.round(boxHeight * scale)};
     }
 }

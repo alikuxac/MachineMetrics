@@ -1,9 +1,0 @@
-modLoader="javafml"
-loaderVersion="${loader_version_range}"
-license="MIT"
-
-[[mods]]
-modId="machinemetrics_common"
-version="${version}"
-displayName="Machine Metrics (Common)"
-displayTest="IGNORE_ALL_VERSION"

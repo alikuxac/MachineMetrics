@@ -2,7 +2,11 @@ package com.alikuxac.machinemetrics.network;
 
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
 import com.alikuxac.machinemetrics.telemetry.DirectionalIo;
+import com.alikuxac.machinemetrics.telemetry.GeneratorData;
+import com.alikuxac.machinemetrics.telemetry.RedstoneData;
+import com.alikuxac.machinemetrics.telemetry.RecipeData;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.FriendlyByteBuf;
@@ -53,7 +57,11 @@ public record SyncTelemetryPayload(
         byte targetedFace,
         byte targetedIoDirection,
         byte targetedState,
-        float targetedThroughput
+        float targetedThroughput,
+        RedstoneData redstoneData,
+        RecipeData recipeData,
+        TelemetryData.ResourceSnapshot resourceSnapshot,
+        GeneratorData generatorData
 ) implements CustomPacketPayload {
     public static final Type<SyncTelemetryPayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath("machinemetrics", "sync_telemetry"));
 
@@ -112,7 +120,14 @@ public record SyncTelemetryPayload(
                 faceByte,
                 ioByte,
                 stateByte,
-                data.targetedThroughput()
+                data.targetedThroughput(),
+                data.redstoneData(),
+                data.recipeData(),
+                data.resourceSnapshot() == null ? null : new TelemetryData.ResourceSnapshot(
+                        (serverDisabledMask & TelemetryData.MASK_ITEMS) == 0 ? data.resourceSnapshot().items() : -1L,
+                        (serverDisabledMask & TelemetryData.MASK_ENERGY) == 0 ? data.resourceSnapshot().energy() : -1L,
+                        data.resourceSnapshot().face()),
+                (serverDisabledMask & TelemetryData.MASK_ENERGY) == 0 ? data.generatorData() : null
         );
     }
 
@@ -146,9 +161,9 @@ public record SyncTelemetryPayload(
                 hasKinetic,
                 dir,
                 state,
-                null,
-                null,
-                sideMetrics,
+                new IntArrayList(),
+                new IntArrayList(),
+                sideMetrics != null ? sideMetrics : new float[18],
                 serverDisabledMask,
                 hasAe2Network,
                 aePowerRate,
@@ -168,10 +183,16 @@ public record SyncTelemetryPayload(
                 face,
                 io,
                 tState,
-                targetedThroughput
+                targetedThroughput,
+                redstoneData,
+                recipeData,
+                resourceSnapshot,
+                generatorData
         );
     }
 
+    // Wire presence flags (which fields are present in the packet). Distinct from TelemetryData.MASK_*
+    // (which fields are config-disabled); do not conflate the two bit sets.
     public static final int PRESENT_ITEMS     = 1 << 0;
     public static final int PRESENT_FLUIDS    = 1 << 1;
     public static final int PRESENT_ENERGY    = 1 << 2;
@@ -182,11 +203,16 @@ public record SyncTelemetryPayload(
     public static final int PRESENT_DISABLED  = 1 << 7;
     public static final int PRESENT_STORAGE        = 1 << 8;
     public static final int PRESENT_TARGETED_FACE  = 1 << 9;
+    public static final int PRESENT_REDSTONE       = 1 << 10;
+    public static final int PRESENT_RECIPE         = 1 << 11;
+    public static final int PRESENT_SNAPSHOT       = 1 << 12;
+    public static final int PRESENT_GENERATOR      = 1 << 13;
 
     public static final int MAX_NAME_LENGTH = 64;
 
     private static final int KNOWN_FLAGS = PRESENT_ITEMS | PRESENT_FLUIDS | PRESENT_ENERGY | PRESENT_KINETIC
-            | PRESENT_CHEMICALS | PRESENT_AE2 | PRESENT_SIDES | PRESENT_DISABLED | PRESENT_STORAGE | PRESENT_TARGETED_FACE;
+            | PRESENT_CHEMICALS | PRESENT_AE2 | PRESENT_SIDES | PRESENT_DISABLED | PRESENT_STORAGE | PRESENT_TARGETED_FACE
+            | PRESENT_REDSTONE | PRESENT_RECIPE | PRESENT_SNAPSHOT | PRESENT_GENERATOR;
 
     private static boolean hasActiveSides(float[] sides) {
         if (sides == null) return false;
@@ -228,6 +254,12 @@ public record SyncTelemetryPayload(
         if (payload.targetedFace >= 0 || payload.targetedIoDirection != 0 || payload.targetedThroughput > 0.001f) {
             flags |= PRESENT_TARGETED_FACE;
         }
+        if (payload.redstoneData != null) {
+            flags |= PRESENT_REDSTONE;
+        }
+        if (payload.recipeData != null) flags |= PRESENT_RECIPE;
+        if (payload.resourceSnapshot != null) flags |= PRESENT_SNAPSHOT;
+        if (payload.generatorData != null) flags |= PRESENT_GENERATOR;
 
         buf.writeBlockPos(payload.targetPos);
         buf.writeByte(payload.machineState);
@@ -286,7 +318,7 @@ public record SyncTelemetryPayload(
         if ((flags & PRESENT_SIDES) != 0) {
             int nonZeroMask = 0;
             for (int i = 0; i < 18; i++) {
-                if (payload.sideMetrics[i] > 0.001f) {
+                if (payload.sideMetrics != null && i < payload.sideMetrics.length && payload.sideMetrics[i] > 0.01f) {
                     nonZeroMask |= (1 << i);
                 }
             }
@@ -311,6 +343,30 @@ public record SyncTelemetryPayload(
             buf.writeByte(payload.targetedState);
             buf.writeFloat(payload.targetedThroughput);
         }
+
+        if ((flags & PRESENT_REDSTONE) != 0 && payload.redstoneData != null) {
+            encodeRedstone(buf, payload.redstoneData);
+        }
+        if ((flags & PRESENT_RECIPE) != 0) {
+            buf.writeVarInt(payload.recipeData.progress());
+            buf.writeVarInt(payload.recipeData.maxProgress());
+            buf.writeBoolean(payload.recipeData.active());
+            buf.writeByte(payload.recipeData.stallReason().ordinal());
+        }
+        if ((flags & PRESENT_SNAPSHOT) != 0) {
+            buf.writeVarLong(payload.resourceSnapshot.items());
+            buf.writeVarLong(payload.resourceSnapshot.energy());
+            buf.writeByte(payload.resourceSnapshot.face() != null ? payload.resourceSnapshot.face().get3DDataValue() : -1);
+        }
+        if ((flags & PRESENT_GENERATOR) != 0) {
+            GeneratorData generator = payload.generatorData;
+            buf.writeByte(generator.kind().ordinal());
+            buf.writeBoolean(generator.active());
+            buf.writeDouble(generator.temperatureKelvin());
+            buf.writeVarLong(generator.energyStoredJoules());
+            buf.writeVarLong(generator.energyCapacityJoules());
+            buf.writeVarLong(generator.productionJoulesPerTick());
+        }
     }
 
     private static SyncTelemetryPayload decode(FriendlyByteBuf buf) {
@@ -318,10 +374,7 @@ public record SyncTelemetryPayload(
         byte machineState = buf.readByte();
         int flags = buf.readVarInt() & KNOWN_FLAGS;
 
-        short serverDisabledMask = 0;
-        if ((flags & PRESENT_DISABLED) != 0) {
-            serverDisabledMask = buf.readShort();
-        }
+        short serverDisabledMask = (flags & PRESENT_DISABLED) != 0 ? buf.readShort() : (short) 0;
 
         float itemThroughput = 0.0f;
         boolean hasItems = false;
@@ -432,6 +485,42 @@ public record SyncTelemetryPayload(
             targetedThroughput = buf.readFloat();
         }
 
+        RedstoneData redstoneData = null;
+        if ((flags & PRESENT_REDSTONE) != 0) {
+            redstoneData = decodeRedstone(buf);
+        }
+        RecipeData recipeData = null;
+        if ((flags & PRESENT_RECIPE) != 0) {
+            int progress = buf.readVarInt();
+            int maxProgress = buf.readVarInt();
+            boolean active = buf.readBoolean();
+            int reason = buf.readUnsignedByte();
+            var reasons = RecipeData.StallReason.values();
+            recipeData = new RecipeData(progress, maxProgress, active,
+                    reason < reasons.length ? reasons[reason] : RecipeData.StallReason.NONE);
+        }
+
+        TelemetryData.ResourceSnapshot resourceSnapshot = null;
+        if ((flags & PRESENT_SNAPSHOT) != 0) {
+            long items = buf.readVarLong();
+            long energy = buf.readVarLong();
+            int face = buf.readByte();
+            resourceSnapshot = new TelemetryData.ResourceSnapshot(items, energy,
+                    face >= 0 && face < 6 ? Direction.from3DDataValue(face) : null);
+        }
+        GeneratorData generatorData = null;
+        if ((flags & PRESENT_GENERATOR) != 0) {
+            int kind = buf.readUnsignedByte();
+            boolean active = buf.readBoolean();
+            double temperature = buf.readDouble();
+            long stored = buf.readVarLong();
+            long capacity = buf.readVarLong();
+            long production = buf.readVarLong();
+            GeneratorData.Kind[] kinds = GeneratorData.Kind.values();
+            if (kind < kinds.length) {
+                generatorData = new GeneratorData(kinds[kind], active, temperature, stored, capacity, production);
+            }
+        }
         return new SyncTelemetryPayload(
                 targetPos,
                 itemThroughput,
@@ -475,8 +564,94 @@ public record SyncTelemetryPayload(
                 targetedFace,
                 targetedIoDirection,
                 targetedState,
-                targetedThroughput
+                targetedThroughput,
+                redstoneData,
+                recipeData,
+                resourceSnapshot,
+                generatorData
         );
+    }
+
+    private static void encodeRedstone(FriendlyByteBuf buf, RedstoneData rs) {
+        buf.writeByte(rs.type().ordinal());
+        switch (rs.type()) {
+            case WIRE -> {
+                buf.writeByte(rs.power() & 0x0F);
+            }
+            case REPEATER -> {
+                int packed = ((rs.delay() & 0x07) << 2) | (rs.locked() ? 2 : 0) | (rs.powered() ? 1 : 0);
+                buf.writeByte(packed);
+            }
+            case COMPARATOR -> {
+                int flags = ((rs.comparatorMode() & 0x03) << 2) | (rs.powered() ? 1 : 0);
+                buf.writeByte(flags);
+                int signals = ((rs.power() & 0x0F) << 4) | (rs.expectedOutput() & 0x0F);
+                buf.writeByte(signals);
+                int sources = ((rs.signalSource() & 0x0F) << 4) | (rs.maxSideSignal() & 0x0F);
+                buf.writeByte(sources);
+            }
+            case CRAFTER -> {
+                buf.writeShort(rs.disabledSlotsMask() & 0x01FF);
+                buf.writeShort(rs.occupiedSlotsMask() & 0x01FF);
+                int cooldown = rs.craftingTicksRemaining() < 0 ? 7 : rs.craftingTicksRemaining();
+                int flags = (cooldown << 2) | (rs.crafting() ? 2 : 0) | (rs.powered() ? 1 : 0);
+                buf.writeByte(flags);
+                buf.writeByte(rs.power() & 0x0F);
+            }
+            case COPPER_BULB -> {
+                int flags = (rs.lit() ? 2 : 0) | (rs.powered() ? 1 : 0);
+                buf.writeByte(flags);
+            }
+        }
+    }
+
+    private static RedstoneData decodeRedstone(FriendlyByteBuf buf) {
+        byte typeOrd = buf.readByte();
+        RedstoneData.RedstoneType[] types = RedstoneData.RedstoneType.values();
+        RedstoneData.RedstoneType type = (typeOrd >= 0 && typeOrd < types.length) ? types[typeOrd] : RedstoneData.RedstoneType.WIRE;
+        switch (type) {
+            case WIRE -> {
+                int power = buf.readByte() & 0x0F;
+                return new RedstoneData(type, power, 0, false, power > 0, false, false, RedstoneData.MODE_NONE, 0, 0, 0, 0, 0);
+            }
+            case REPEATER -> {
+                int packed = buf.readByte() & 0xFF;
+                int delay = (packed >> 2) & 0x07;
+                boolean locked = (packed & 2) != 0;
+                boolean powered = (packed & 1) != 0;
+                return new RedstoneData(type, powered ? 15 : 0, delay, locked, powered, false, false, RedstoneData.MODE_NONE, 0, 0, 0, 0, 0);
+            }
+            case COMPARATOR -> {
+                int flags = buf.readByte() & 0xFF;
+                byte mode = (byte) ((flags >> 2) & 0x03);
+                boolean powered = (flags & 1) != 0;
+                int signals = buf.readByte() & 0xFF;
+                int power = (signals >> 4) & 0x0F;
+                int expected = signals & 0x0F;
+                int sources = buf.readByte() & 0xFF;
+                int source = (sources >> 4) & 0x0F;
+                int side = sources & 0x0F;
+                return new RedstoneData(type, power, 0, false, powered, false, false, mode, expected, source, side, 0, 0);
+            }
+            case CRAFTER -> {
+                int disabled = buf.readShort() & 0x01FF;
+                int occupied = buf.readShort() & 0x01FF;
+                int flags = buf.readByte() & 0xFF;
+                boolean crafting = (flags & 2) != 0;
+                boolean powered = (flags & 1) != 0;
+                int signal = buf.readByte() & 0x0F;
+                int cooldown = (flags >> 2) & 7;
+                return new RedstoneData(type, signal, 0, false, powered, false, crafting, RedstoneData.MODE_NONE,
+                        0, 0, 0, disabled, occupied, cooldown == 7 ? -1 : cooldown);
+            }
+            case COPPER_BULB -> {
+                int flags = buf.readByte() & 0xFF;
+                boolean lit = (flags & 2) != 0;
+                boolean powered = (flags & 1) != 0;
+                return new RedstoneData(type, lit ? 15 : 0, 0, false, powered, lit, false, RedstoneData.MODE_NONE, 0, 0, 0, 0, 0);
+            }
+        }
+        return null;
     }
 
     @Override

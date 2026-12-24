@@ -1,19 +1,16 @@
 package com.alikuxac.machinemetrics.telemetry;
 
+import com.alikuxac.machinemetrics.platform.storage.EnergyStorage;
+import com.alikuxac.machinemetrics.platform.storage.FluidStorage;
+import com.alikuxac.machinemetrics.platform.storage.ItemStorage;
+import com.alikuxac.machinemetrics.platform.storage.StorageAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.WorldlyContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import net.neoforged.neoforge.capabilities.Capabilities;
-import net.neoforged.neoforge.transfer.ResourceHandler;
-import net.neoforged.neoforge.transfer.energy.EnergyHandler;
-import net.neoforged.neoforge.transfer.fluid.FluidResource;
-import net.neoforged.neoforge.transfer.item.ItemResource;
 
-import java.lang.reflect.Method;
 
 public final class DirectionalCapabilityScanner {
 
@@ -47,29 +44,13 @@ public final class DirectionalCapabilityScanner {
             return TargetedResult.NONE;
         }
 
-        TargetedResult mekanismResult = inspectMekanismSideConfig(be, hitFace, itemRate, fluidRate, chemicalRate, currentItems, maxItems, currentFluid, maxFluid);
-        if (mekanismResult != null) {
-            return mekanismResult;
-        }
+        ItemStorage itemStorage = StorageAccess.item(level, pos, hitFace);
+        FluidStorage fluidStorage = StorageAccess.fluid(level, pos, hitFace);
+        EnergyStorage energyStorage = StorageAccess.energy(level, pos, hitFace);
 
-        ResourceHandler<ItemResource> itemHandler = null;
-        try {
-            itemHandler = level.getCapability(Capabilities.Item.BLOCK, pos, hitFace);
-        } catch (Throwable ignored) {}
-
-        ResourceHandler<FluidResource> fluidHandler = null;
-        try {
-            fluidHandler = level.getCapability(Capabilities.Fluid.BLOCK, pos, hitFace);
-        } catch (Throwable ignored) {}
-
-        EnergyHandler energyHandler = null;
-        try {
-            energyHandler = level.getCapability(Capabilities.Energy.BLOCK, pos, hitFace);
-        } catch (Throwable ignored) {}
-
-        boolean hasItem = itemHandler != null && itemHandler.size() > 0;
-        boolean hasFluid = fluidHandler != null && fluidHandler.size() > 0;
-        boolean hasEnergy = energyHandler != null && energyHandler.getCapacityAsLong() > 0;
+        boolean hasItem = itemStorage != null && itemStorage.getSlots() > 0;
+        boolean hasFluid = fluidStorage != null && fluidStorage.getTanks() > 0;
+        boolean hasEnergy = energyStorage != null && energyStorage.getMaxEnergyStored() > 0;
 
         if (!hasItem && !hasFluid && !hasEnergy) {
             return TargetedResult.NONE;
@@ -91,18 +72,18 @@ public final class DirectionalCapabilityScanner {
                 }
             }
         } else if (hasItem) {
-            canIn = true;
-            canOut = true;
+            if (itemStorage.canInsert()) canIn = true;
+            if (itemStorage.canExtract()) canOut = true;
         }
 
         if (hasFluid) {
-            canIn = true;
-            canOut = true;
+            if (fluidStorage.canFill()) canIn = true;
+            if (fluidStorage.canDrain()) canOut = true;
         }
 
         if (hasEnergy) {
-            canIn = true;
-            canOut = true;
+            if (energyStorage.canReceive()) canIn = true;
+            if (energyStorage.canExtract()) canOut = true;
         }
 
         float totalFaceThroughput = itemRate + fluidRate + chemicalRate;
@@ -150,122 +131,4 @@ public final class DirectionalCapabilityScanner {
         return new TargetedResult(hitFace, io, state, totalFaceThroughput);
     }
 
-    private static TargetedResult inspectMekanismSideConfig(
-            BlockEntity be,
-            Direction hitFace,
-            float itemRate,
-            float fluidRate,
-            float chemicalRate,
-            long currentItems,
-            long maxItems,
-            long currentFluid,
-            long maxFluid
-    ) {
-        if (be == null || hitFace == null) return null;
-        try {
-            boolean hasMekInput = false;
-            boolean hasMekOutput = false;
-            boolean inspectedAnyConfig = false;
-
-            Class<?> beClass = be.getClass();
-            Method getConfigMethod = null;
-            for (Method m : beClass.getMethods()) {
-                if (m.getName().equals("getConfig") && m.getParameterCount() == 0) {
-                    getConfigMethod = m;
-                    break;
-                }
-            }
-
-            if (getConfigMethod != null) {
-                Object configComponent = getConfigMethod.invoke(be);
-                if (configComponent != null) {
-                    ClassLoader cl = beClass.getClassLoader();
-                    Class<?> tileConfigCls = Class.forName("mekanism.common.tile.component.TileComponentConfig", false, cl);
-                    Class<?> transTypeCls = Class.forName("mekanism.common.lib.transmitter.TransmissionType", false, cl);
-                    Class<?> relSideCls = Class.forName("mekanism.api.RelativeSide", false, cl);
-
-                    Direction facing = Direction.NORTH;
-                    try {
-                        var state = be.getBlockState();
-                        if (state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
-                            facing = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
-                        } else if (state.hasProperty(BlockStateProperties.FACING)) {
-                            facing = state.getValue(BlockStateProperties.FACING);
-                        }
-                    } catch (Throwable ignored) {}
-
-                    Method byDirections = relSideCls.getMethod("byDirections", Direction.class, Direction.class);
-                    Object relativeSide = byDirections.invoke(null, facing, hitFace);
-
-                    Method getConfigForTrans = tileConfigCls.getMethod("getConfig", transTypeCls);
-                    Object[] transConstants = transTypeCls.getEnumConstants();
-
-                    if (transConstants != null && relativeSide != null) {
-                        for (Object trans : transConstants) {
-                            String tName = trans.toString();
-                            if (tName.equals("ITEM") || tName.equals("FLUID") || tName.equals("GAS")
-                                    || tName.equals("INFUSION") || tName.equals("PIGMENT") || tName.equals("SLURRY")
-                                    || tName.equals("CHEMICAL") || tName.equals("ENERGY")) {
-                                try {
-                                    Object configInfo = getConfigForTrans.invoke(configComponent, trans);
-                                    if (configInfo != null) {
-                                        Method getDataType = configInfo.getClass().getMethod("getDataType", relSideCls);
-                                        Object dataType = getDataType.invoke(configInfo, relativeSide);
-                                        if (dataType != null) {
-                                            inspectedAnyConfig = true;
-                                            String name = dataType.toString().toUpperCase();
-                                            if (!name.contains("NONE") && !name.contains("EMPTY") && !name.contains("DISABLED")) {
-                                                if (name.contains("INPUT_OUTPUT") || name.contains("BIDIRECTIONAL") || name.contains("BOTH")) {
-                                                    hasMekInput = true;
-                                                    hasMekOutput = true;
-                                                } else if (name.contains("INPUT") || name.contains("PULL")) {
-                                                    hasMekInput = true;
-                                                } else if (name.contains("OUTPUT") || name.contains("PUSH") || name.contains("EJECT")) {
-                                                    hasMekOutput = true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                } catch (Throwable ignored) {}
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (inspectedAnyConfig && !hasMekInput && !hasMekOutput) {
-                return TargetedResult.NONE;
-            }
-
-            if (!hasMekInput && !hasMekOutput) {
-                return null;
-            }
-
-            DirectionalIo io;
-            if (hasMekInput && hasMekOutput) {
-                io = DirectionalIo.BIDIRECTIONAL;
-            } else if (hasMekInput) {
-                io = DirectionalIo.INPUT;
-            } else {
-                io = DirectionalIo.OUTPUT;
-            }
-
-            float totalRate = itemRate + fluidRate + chemicalRate;
-            TelemetryData.BottleneckState state;
-            if (totalRate > 0.001f) {
-                state = TelemetryData.BottleneckState.OPTIMAL;
-            } else if (io == DirectionalIo.INPUT && currentItems == 0 && currentFluid == 0) {
-                state = TelemetryData.BottleneckState.STARVED;
-            } else if (io == DirectionalIo.OUTPUT && ((maxItems > 0 && (float) currentItems / maxItems > 0.90f) || (maxFluid > 0 && (float) currentFluid / maxFluid > 0.90f))) {
-                state = TelemetryData.BottleneckState.CLOGGED;
-            } else {
-                state = TelemetryData.BottleneckState.IDLE;
-            }
-
-            return new TargetedResult(hitFace, io, state, totalRate);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
 }
-

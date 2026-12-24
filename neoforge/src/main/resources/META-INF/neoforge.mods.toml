@@ -25,7 +25,7 @@ A high-tech standalone client-side HUD mod displaying real-time machine telemetr
 [[dependencies.machinemetrics]]
     modId="neoforge"
     type="required"
-    versionRange="[26.1,)"
+    versionRange="[${neo_version},)"
     ordering="NONE"
     side="BOTH"
 

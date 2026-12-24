@@ -1,18 +1,29 @@
 package com.alikuxac.machinemetrics.neoforge.telemetry;
 
 import com.alikuxac.machinemetrics.compat.CompatRegistry;
+import com.alikuxac.machinemetrics.compat.GenericCompatInspector;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector.AE2StabilityState;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismChemicalInspector;
+import com.alikuxac.machinemetrics.compat.mekanism.MekanismGeneratorsInspector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismTransporterInspector;
+import com.alikuxac.machinemetrics.compat.oritech.OritechInspector;
 import com.alikuxac.machinemetrics.compat.storage.DrawerStorageAdapter;
 import com.alikuxac.machinemetrics.compat.storage.SophisticatedStorageAdapter;
+import com.alikuxac.machinemetrics.compat.vanilla.VanillaRedstoneInspector;
 import com.alikuxac.machinemetrics.config.ServerConfig;
 import com.alikuxac.machinemetrics.storage.BlockCapacityReader;
 import com.alikuxac.machinemetrics.storage.BlockCapacityReader.StorageCapacity;
 import com.alikuxac.machinemetrics.telemetry.DirectionalCapabilityScanner;
+import com.alikuxac.machinemetrics.telemetry.GeneratorData;
+import com.alikuxac.machinemetrics.telemetry.RedstoneData;
+import com.alikuxac.machinemetrics.telemetry.RecipeData;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
+import com.alikuxac.machinemetrics.platform.storage.EnergyStorage;
+import com.alikuxac.machinemetrics.platform.storage.ItemStorage;
+import com.alikuxac.machinemetrics.platform.storage.FluidStorage;
+import com.alikuxac.machinemetrics.platform.storage.StorageAccess;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -20,11 +31,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.neoforged.neoforge.capabilities.Capabilities;
-import net.neoforged.neoforge.transfer.energy.EnergyHandler;
-import net.neoforged.neoforge.transfer.ResourceHandler;
-import net.neoforged.neoforge.transfer.fluid.FluidResource;
-import net.neoforged.neoforge.transfer.item.ItemResource;
+import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,42 +51,7 @@ public class NeoForgeTelemetrySampler {
 
     private record SampleKey(BlockPos pos, Direction face) {}
 
-    private static final class CapabilityCache {
-        private final Level level;
-        private final BlockPos pos;
-        private final Map<Direction, ResourceHandler<ItemResource>> item = new ConcurrentHashMap<>();
-        private final Map<Direction, ResourceHandler<FluidResource>> fluid = new ConcurrentHashMap<>();
-        private final Map<Direction, EnergyHandler> energy = new ConcurrentHashMap<>();
-
-        CapabilityCache(Level level, BlockPos pos) {
-            this.level = level;
-            this.pos = pos;
-        }
-
-        ResourceHandler<ItemResource> item(Direction side) {
-            if (side != null && item.containsKey(side)) return item.get(side);
-            ResourceHandler<ItemResource> h = safeItem(level, pos, side);
-            if (side != null) item.put(side, h);
-            return h;
-        }
-
-        ResourceHandler<FluidResource> fluid(Direction side) {
-            if (side != null && fluid.containsKey(side)) return fluid.get(side);
-            ResourceHandler<FluidResource> h = safeFluid(level, pos, side);
-            if (side != null) fluid.put(side, h);
-            return h;
-        }
-
-        EnergyHandler energy(Direction side) {
-            if (side != null && energy.containsKey(side)) return energy.get(side);
-            EnergyHandler h = safeEnergy(level, pos, side);
-            if (side != null) energy.put(side, h);
-            return h;
-        }
-    }
-
-    private record Sample(long timestampMs, int[] itemSlots, int[] fluidTanks, long energyAmount, long totalItems, long totalFluid,
-    long chemicalAmount, float[] sideMetrics) {}
+    private record Sample(long timestampMs, int[] itemSlots, int[] fluidTanks, int energyAmount, long totalItems, long totalFluid, float[] sideMetrics) {}
 
     private static class SampleHistory {
         private Sample previousSample;
@@ -121,10 +93,19 @@ public class NeoForgeTelemetrySampler {
         long now = System.currentTimeMillis();
         cleanupStaleEntries(now);
 
+        BlockState blockState = level.getBlockState(pos);
+        boolean isRedstone = VanillaRedstoneInspector.isRedstoneBlock(blockState);
+
         BlockEntity be = level.getBlockEntity(pos);
         if (be == null) {
+            if (isRedstone) {
+                RedstoneData rsData = VanillaRedstoneInspector.sample(level, pos, blockState, null);
+                return TelemetryData.ofRedstone(rsData);
+            }
             return TelemetryData.empty();
         }
+
+        RedstoneData rsData = isRedstone ? VanillaRedstoneInspector.sample(level, pos, blockState, be) : null;
 
         boolean isAe2Block = CompatRegistry.isAe2Block(level, pos);
         boolean isAe2ConnectionBlock = isAe2Block
@@ -136,15 +117,15 @@ public class NeoForgeTelemetrySampler {
             return TelemetryData.empty();
         }
 
-        SampleHistory existingHistory = CACHE.get(new SampleKey(pos, hitFace));
-        CapabilityCache capabilities = new CapabilityCache(level, pos);
+        SampleKey sampleKey = new SampleKey(pos, hitFace);
+        SampleHistory existingHistory = CACHE.get(sampleKey);
 
         long currentItems = 0L;
         long maxItems = 0L;
-        long currentFluid = 0L;
-        long maxFluid = 0L;
-        long currentEnergy = 0L;
-        long maxEnergy = 0L;
+        int currentFluid = 0;
+        int maxFluid = 0;
+        int currentEnergy = 0;
+        int maxEnergy = 0;
 
         boolean hasAnyCapability = false;
 
@@ -169,11 +150,11 @@ public class NeoForgeTelemetrySampler {
         } else {
             for (Direction side : Direction.values()) {
                     try {
-                        ResourceHandler<ItemResource> itemHandler = capabilities.item(side);
-                        if (itemHandler != null && itemHandler.size() > 0) {
+                        ItemStorage itemHandler = StorageAccess.item(level, pos, side);
+                        if (itemHandler != null && itemHandler.getSlots() > 0) {
                             int sideCount = 0;
-                            for (int i = 0; i < itemHandler.size(); i++) {
-                                var stack = itemHandler.getResource(i).toStack();
+                            for (int i = 0; i < itemHandler.getSlots(); i++) {
+                                var stack = itemHandler.getStackInSlot(i);
                                 if (!stack.isEmpty()) {
                                     sideCount += stack.getCount();
                                 }
@@ -184,18 +165,18 @@ public class NeoForgeTelemetrySampler {
                     }
                 }
 
-                ResourceHandler<ItemResource> itemHandler = resolveItemHandler(capabilities, hitFace);
+                ItemStorage itemHandler = resolveItemHandler(level, pos, hitFace);
 
-                if (itemHandler != null && itemHandler.size() > 0) {
+                if (itemHandler != null && itemHandler.getSlots() > 0) {
                     hasAnyCapability = true;
-                    int slotCount = itemHandler.size();
+                    int slotCount = itemHandler.getSlots();
                     boolean useCachedLimit = existingHistory != null && existingHistory.cachedItemSlotCount == slotCount && existingHistory.cachedMaxItemCapacity > 0;
                     long handlerMaxCap = 0L;
 
                     if (useCachedLimit) {
                         handlerMaxCap = existingHistory.cachedMaxItemCapacity;
                         for (int i = 0; i < slotCount; i++) {
-                            var stack = itemHandler.getResource(i).toStack();
+                            var stack = itemHandler.getStackInSlot(i);
                             if (!stack.isEmpty()) {
                                 int count = stack.getCount();
                                 currentItems += count;
@@ -206,8 +187,8 @@ public class NeoForgeTelemetrySampler {
                         }
                     } else {
                         for (int i = 0; i < slotCount; i++) {
-                            handlerMaxCap += itemHandler.getCapacityAsLong(i, itemHandler.getResource(i));
-                            var stack = itemHandler.getResource(i).toStack();
+                            handlerMaxCap += itemHandler.getSlotLimit(i);
+                            var stack = itemHandler.getStackInSlot(i);
                             if (!stack.isEmpty()) {
                                 int count = stack.getCount();
                                 currentItems += count;
@@ -231,11 +212,11 @@ public class NeoForgeTelemetrySampler {
 
         for (Direction side : Direction.values()) {
             try {
-                ResourceHandler<FluidResource> fluidHandler = capabilities.fluid(side);
-                if (fluidHandler != null && fluidHandler.size() > 0) {
+                FluidStorage fluidHandler = StorageAccess.fluid(level, pos, side);
+                if (fluidHandler != null && fluidHandler.getTanks() > 0) {
                     float sideAmount = 0.0f;
-                    for (int i = 0; i < fluidHandler.size(); i++) {
-                        sideAmount += fluidHandler.getAmountAsLong(i);
+                    for (int i = 0; i < fluidHandler.getTanks(); i++) {
+                        sideAmount += fluidHandler.getTankAmount(i);
                     }
                     sideMetrics[6 + side.ordinal()] = sideAmount;
                 }
@@ -243,19 +224,18 @@ public class NeoForgeTelemetrySampler {
             }
         }
 
-        ResourceHandler<FluidResource> fluidHandler = resolveFluidHandler(capabilities, hitFace);
+        FluidStorage fluidHandler = resolveFluidHandler(level, pos, hitFace);
 
-        if (fluidHandler != null && fluidHandler.size() > 0) {
+        if (fluidHandler != null && fluidHandler.getTanks() > 0) {
             hasAnyCapability = true;
-            for (int i = 0; i < fluidHandler.size(); i++) {
-                var fluidResource = fluidHandler.getResource(i);
-                long tankCap = fluidHandler.getCapacityAsLong(i, fluidResource);
-                if (!fluidResource.isEmpty()) {
-                    long amount = fluidHandler.getAmountAsLong(i);
+            for (int i = 0; i < fluidHandler.getTanks(); i++) {
+                int tankCap = (int) Math.min(Integer.MAX_VALUE, fluidHandler.getTankCapacity(i));
+                if (!fluidHandler.isTankEmpty(i)) {
+                    int amount = (int) Math.min(Integer.MAX_VALUE, fluidHandler.getTankAmount(i));
                     currentFluid += amount;
-                    allTankAmounts.add((int) Math.min(amount, Integer.MAX_VALUE));
+                    allTankAmounts.add(amount);
                     if (fluidName.isEmpty()) {
-                        fluidName = fluidResource.toStack(1).getHoverName().getString();
+                        fluidName = fluidHandler.getTankName(i);
                     }
                 } else {
                     allTankAmounts.add(0);
@@ -265,13 +245,17 @@ public class NeoForgeTelemetrySampler {
         }
         int[] fluidTanks = allTankAmounts.toIntArray();
 
-        EnergyHandler energyStorage = resolveEnergyStorage(capabilities, hitFace);
-        if (energyStorage != null) {
-            long maxCap = energyStorage.getCapacityAsLong();
-            if (maxCap > 0) {
-                hasAnyCapability = true;
-                currentEnergy += energyStorage.getAmountAsLong();
-                maxEnergy += maxCap;
+        String namespace = CompatRegistry.namespaceOf(level, pos);
+        boolean isOritechBlock = CompatRegistry.NAMESPACE_ORITECH.equals(namespace);
+        if (!isOritechBlock) {
+            EnergyStorage energyStorage = resolveEnergyStorage(level, pos, hitFace);
+            if (energyStorage != null) {
+                int maxCap = energyStorage.getMaxEnergyStored();
+                if (maxCap > 0) {
+                    hasAnyCapability = true;
+                    currentEnergy += energyStorage.getEnergyStored();
+                    maxEnergy += maxCap;
+                }
             }
         }
 
@@ -352,22 +336,40 @@ public class NeoForgeTelemetrySampler {
         }
 
         boolean isAe2Storage = AE2NetworkInspector.isAE2Loaded() && isAe2Block;
-        StorageCapacity capacity = BlockCapacityReader.readCapacity(level, pos, hitFace);
-        boolean hasStorageCapacity = capacity.hasStorage()
+        boolean hasStorageCapacity = BlockCapacityReader.readCapacity(level, pos, hitFace).hasStorage()
                 || CompatRegistry.isDrawerBlock(level, pos)
                 || CompatRegistry.isSophisticatedStorageBlock(level, pos);
 
         boolean hasChemicalStorage = hasChemicals && chemicalCapacity > 0;
+        GeneratorData generatorData = (ServerConfig.ALLOW_ENERGY == null || ServerConfig.ALLOW_ENERGY.get())
+                && CompatRegistry.NAMESPACE_MEKANISM_GENERATORS.equals(namespace)
+                ? MekanismGeneratorsInspector.inspect(be, CompatRegistry.pathOf(level, pos), true) : null;
+        if (generatorData != null) hasAnyCapability = true;
+        boolean oritechActive = false;
+        RecipeData recipeData;
+        if (isOritechBlock) {
+            GenericCompatInspector.Metrics oritechMetrics = OritechInspector.inspectTarget(be,
+                    controllerPos -> level.isLoaded(controllerPos) ? level.getBlockEntity(controllerPos) : null,
+                    true);
+            oritechActive = oritechMetrics.active();
+            recipeData = oritechMetrics.recognized() && oritechActive
+                    ? new RecipeData(0, 0, true, RecipeData.StallReason.NONE) : null;
+            if (oritechMetrics.recognized() && oritechActive) hasAnyCapability = true;
+        } else {
+            recipeData = CompatRegistry.runAdapter("machine.recipe." + namespace,
+                    () -> GenericCompatInspector.inspect(be, namespace).recipeData(), null);
+        }
+        if (recipeData != null) hasAnyCapability = true;
 
         if (!hasAnyCapability && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage) {
             return TelemetryData.empty();
         }
-        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
+        if ((maxItems == 0 && maxFluid == 0 && maxEnergy == 0 && recipeData == null && generatorData == null && !hasKinetic && !hasAe2Network && !isAe2Storage && !hasStorageCapacity && !hasChemicalStorage)) {
             return TelemetryData.empty();
         }
 
-        Sample currentSample = new Sample(now, itemSlots, fluidTanks, currentEnergy, currentItems, currentFluid, chemicalAmount, sideMetrics);
-        SampleHistory history = CACHE.computeIfAbsent(new SampleKey(pos, hitFace), p -> new SampleHistory(currentSample));
+        Sample currentSample = new Sample(now, itemSlots, fluidTanks, currentEnergy, currentItems, currentFluid, sideMetrics);
+        SampleHistory history = CACHE.computeIfAbsent(sampleKey, p -> new SampleHistory(currentSample));
 
         boolean addedNewSample = false;
         if (now - history.lastSample.timestampMs() >= 100L) {
@@ -422,8 +424,6 @@ public class NeoForgeTelemetrySampler {
                 energyDelta = (history.lastSample.energyAmount() - history.previousSample.energyAmount()) / timeDiffTicks;
                 energyNetRate = energyDelta;
 
-                chemicalThroughput = Math.abs(history.lastSample.chemicalAmount() - history.previousSample.chemicalAmount()) / timeDiffSec;
-
                 float[] prevSideMetrics = history.previousSample.sideMetrics();
                 float[] currSideMetrics = history.lastSample.sideMetrics();
                 if (prevSideMetrics != null && currSideMetrics != null) {
@@ -434,9 +434,9 @@ public class NeoForgeTelemetrySampler {
                         if (rate > 0.001f && !isTransporter) {
                             Direction side = Direction.values()[i % 6];
                             boolean hasTarget = (i < 6)
-                                    ? hasAdjacentItemTarget(level, pos, side)
+                                    ? StorageAccess.hasAdjacentItemTarget(level, pos, side)
                                     : (i < 12
-                                            ? hasAdjacentFluidTarget(level, pos, side)
+                                            ? StorageAccess.hasAdjacentFluidTarget(level, pos, side)
                                             : MekanismChemicalInspector.hasAdjacentChemicalTarget(level, pos, side));
                             if (!hasTarget) {
                                 rate = 0.0f;
@@ -453,7 +453,7 @@ public class NeoForgeTelemetrySampler {
         }
 
         boolean hasImmediateActivity = itemThroughput > 0.001f || fluidThroughput > 0.001f
-                || Math.abs(energyDelta) > 0.1f || Math.abs(kineticSpeed) > 0.001f;
+                || Math.abs(energyDelta) > 0.1f || oritechActive;
         if (hasImmediateActivity) {
             history.lastActiveTimeMs = now;
             history.lastItemTp = Math.max(history.lastItemTp, itemThroughput);
@@ -503,6 +503,10 @@ public class NeoForgeTelemetrySampler {
         TelemetryData.BottleneckState state;
         if (isOverstressed) {
             state = TelemetryData.BottleneckState.OVERLOADED;
+        } else if (recipeData != null) {
+            state = recipeData.bottleneckState();
+        } else if (generatorData != null) {
+            state = generatorData.active() ? TelemetryData.BottleneckState.OPTIMAL : TelemetryData.BottleneckState.IDLE;
         } else if (hasAe2Network && aeStabilityState == (byte) AE2StabilityState.BROWNOUT.ordinal()) {
             state = TelemetryData.BottleneckState.STARVED;
         } else if (hasKinetic && Math.abs(kineticSpeed) > 0.001f) {
@@ -616,14 +620,15 @@ public class NeoForgeTelemetrySampler {
         }
 
         if (!hasStorage) {
-            if (capacity.hasStorage()) {
-                storageCurrent = capacity.current();
-                storageMax = capacity.max();
+            StorageCapacity cap = BlockCapacityReader.readCapacity(level, pos, hitFace);
+            if (cap.hasStorage()) {
+                storageCurrent = cap.current();
+                storageMax = cap.max();
                 hasStorage = true;
-                if (capacity.isInfinite()) {
+                if (cap.isInfinite()) {
                     isInfiniteStorage = true;
                 }
-                primaryNetRate = switch (capacity.type()) {
+                primaryNetRate = switch (cap.type()) {
                     case FLUID -> fluidNetRate;
                     case ENERGY -> energyNetRate;
                     default -> isTransporter ? 0f : itemNetRate;
@@ -653,7 +658,7 @@ public class NeoForgeTelemetrySampler {
                         level, pos, hitFace, be,
                         sideRates[hitFace.ordinal()],
                         sideRates[6 + hitFace.ordinal()],
-                        sideRates[12 + hitFace.ordinal()],
+                        0f,
                         currentItems, maxItems,
                         currentFluid, maxFluid,
                         currentEnergy, maxEnergy)
@@ -669,76 +674,60 @@ public class NeoForgeTelemetrySampler {
                 (short) 0,
                 hasAe2Network, aePowerRate, aePowerDrain, aeSubnetDrain, aeSubnetCount, aeStoredPower, aeMaxPower, aeStabilityState, aeIsCreative, aeUsedChannels, aeMaxChannels,
                 storageCurrent, storageMax, primaryNetRate, logisticsFlags,
-                targetedDiag.face(), targetedDiag.io(), targetedDiag.state(), targetedDiag.throughput()
-        );
+                targetedDiag.face(), targetedDiag.io(), targetedDiag.state(), targetedDiag.throughput(),
+                rsData, recipeData,
+                new TelemetryData.ResourceSnapshot(hasItems ? currentItems : -1L, hasEnergy ? currentEnergy : -1L, hitFace)
+        ).withGeneratorData(generatorData);
     }
 
 
 
-    private static ResourceHandler<ItemResource> resolveItemHandler(CapabilityCache cache, Direction hitFace) {
+    private static ItemStorage resolveItemHandler(Level level, BlockPos pos, Direction hitFace) {
         if (hitFace != null) {
-            ResourceHandler<ItemResource> h = cache.item(hitFace);
-            if (h != null && h.size() > 0) return h;
+            ItemStorage h = safeItem(level, pos, hitFace);
+            if (h != null && h.getSlots() > 0) return h;
         }
-        ResourceHandler<ItemResource> h = cache.item(null);
-        if (h != null && h.size() > 0) return h;
+        ItemStorage h = safeItem(level, pos, null);
+        if (h != null && h.getSlots() > 0) return h;
         for (Direction side : Direction.values()) {
-            h = cache.item(side);
-            if (h != null && h.size() > 0) return h;
+            h = safeItem(level, pos, side);
+            if (h != null && h.getSlots() > 0) return h;
         }
         return null;
     }
 
-    private static ResourceHandler<ItemResource> safeItem(Level level, BlockPos pos, Direction side) {
+    private static ItemStorage safeItem(Level level, BlockPos pos, Direction side) {
         try {
-            return level.getCapability(Capabilities.Item.BLOCK, pos, side);
+            return StorageAccess.item(level, pos, side);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private static ResourceHandler<FluidResource> resolveFluidHandler(CapabilityCache cache, Direction hitFace) {
+    private static FluidStorage resolveFluidHandler(Level level, BlockPos pos, Direction hitFace) {
         if (hitFace != null) {
-            ResourceHandler<FluidResource> h = cache.fluid(hitFace);
-            if (h != null && h.size() > 0) return h;
+            FluidStorage h = safeFluid(level, pos, hitFace);
+            if (h != null && h.getTanks() > 0) return h;
         }
-        ResourceHandler<FluidResource> h = cache.fluid(null);
-        if (h != null && h.size() > 0) return h;
+        FluidStorage h = safeFluid(level, pos, null);
+        if (h != null && h.getTanks() > 0) return h;
         for (Direction side : Direction.values()) {
-            h = cache.fluid(side);
-            if (h != null && h.size() > 0) return h;
+            h = safeFluid(level, pos, side);
+            if (h != null && h.getTanks() > 0) return h;
         }
         return null;
     }
 
-    private static ResourceHandler<FluidResource> safeFluid(Level level, BlockPos pos, Direction side) {
+    private static FluidStorage safeFluid(Level level, BlockPos pos, Direction side) {
         try {
-            return level.getCapability(Capabilities.Fluid.BLOCK, pos, side);
+            return StorageAccess.fluid(level, pos, side);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private static EnergyHandler resolveEnergyStorage(CapabilityCache cache, Direction hitFace) {
-        if (hitFace != null) {
-            EnergyHandler s = cache.energy(hitFace);
-            if (s != null && s.getCapacityAsLong() > 0) return s;
-        }
-        EnergyHandler s = cache.energy(null);
-        if (s != null && s.getCapacityAsLong() > 0) return s;
-        for (Direction side : Direction.values()) {
-            s = cache.energy(side);
-            if (s != null && s.getCapacityAsLong() > 0) return s;
-        }
-        return null;
-    }
-
-    private static EnergyHandler safeEnergy(Level level, BlockPos pos, Direction side) {
-        try {
-            return level.getCapability(Capabilities.Energy.BLOCK, pos, side);
-        } catch (Throwable ignored) {
-            return null;
-        }
+    private static EnergyStorage resolveEnergyStorage(Level level, BlockPos pos, Direction hitFace) {
+        return StorageAccess.energyBuffer(level, pos, hitFace);
     }
 
     private static void cleanupStaleEntries(long now) {
@@ -747,28 +736,5 @@ public class NeoForgeTelemetrySampler {
         }
         lastCleanupMs = now;
         CACHE.entrySet().removeIf(entry -> now - entry.getValue().lastAccessMs > CLEANUP_EXPIRE_MS);
-    }
-    private static boolean hasAdjacentItemTarget(Level level, BlockPos pos, Direction side) {
-        if (level == null || pos == null || side == null) return false;
-        BlockPos adjacent = pos.relative(side);
-        if (!level.isLoaded(adjacent)) return false;
-        try {
-            ResourceHandler<ItemResource> handler = level.getCapability(Capabilities.Item.BLOCK, adjacent, side.getOpposite());
-            return handler != null && handler.size() > 0;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static boolean hasAdjacentFluidTarget(Level level, BlockPos pos, Direction side) {
-        if (level == null || pos == null || side == null) return false;
-        BlockPos adjacent = pos.relative(side);
-        if (!level.isLoaded(adjacent)) return false;
-        try {
-            ResourceHandler<FluidResource> handler = level.getCapability(Capabilities.Fluid.BLOCK, adjacent, side.getOpposite());
-            return handler != null && handler.size() > 0;
-        } catch (Throwable ignored) {
-            return false;
-        }
     }
 }

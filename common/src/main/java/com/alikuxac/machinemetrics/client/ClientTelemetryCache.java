@@ -2,12 +2,13 @@ package com.alikuxac.machinemetrics.client;
 
 import com.alikuxac.machinemetrics.config.ClientConfig;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
+import com.alikuxac.machinemetrics.telemetry.RecipeData;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
@@ -46,6 +47,18 @@ public class ClientTelemetryCache {
     ) {}
 
     private static final Map<BlockPos, Entry> CACHE = new ConcurrentHashMap<>();
+    public record LiveRates(Float itemsPerSecond, Float fluidPerTick, Float energyPerTick) {
+        public static final LiveRates EMPTY = new LiveRates(null, null, null);
+
+        public boolean isEmpty() {
+            return itemsPerSecond == null && fluidPerTick == null && energyPerTick == null;
+        }
+    }
+    private record RateKey(BlockPos pos, Direction face, boolean synced) {}
+    private record RateSample(TelemetryData data, long timeMs, LiveRates rates) {}
+    private static final Map<RateKey, RateSample> RATE_CACHE = new ConcurrentHashMap<>();
+    private record RecipeSample(RecipeData data, long timeMs, long etaSeconds, boolean synced) {}
+    private static final Map<BlockPos, RecipeSample> RECIPE_CACHE = new ConcurrentHashMap<>();
     private static final long EXPIRE_MS = 2000L;
     private static final long SWEEP_INTERVAL_MS = 5000L;
     private static volatile long lastSweepMs = 0L;
@@ -56,6 +69,8 @@ public class ClientTelemetryCache {
             return;
         }
         lastSweepMs = now;
+        RECIPE_CACHE.entrySet().removeIf(entry -> now - entry.getValue().timeMs() > EXPIRE_MS);
+        RATE_CACHE.entrySet().removeIf(entry -> now - entry.getValue().timeMs() > EXPIRE_MS);
         CACHE.entrySet().removeIf(entry -> {
             if (PinnedTargetManager.isPinned(entry.getKey())) {
                 return false;
@@ -67,6 +82,7 @@ public class ClientTelemetryCache {
     public static void putSynced(BlockPos pos, TelemetryData data) {
         if (pos != null && data != null) {
             sweepIfDue();
+            updateLiveRates(pos, data, true, System.currentTimeMillis());
             Entry existing = CACHE.get(pos);
             boolean hasExisting = existing != null && (System.currentTimeMillis() - existing.receivedTimeMs < EXPIRE_MS);
             float smoothedRate = MetricResolver.smoothRate(
@@ -84,7 +100,7 @@ public class ClientTelemetryCache {
                     data.isStorageDraining()
             );
 
-            CachedHudRenderData renderData = buildRenderData(data);
+            CachedHudRenderData renderData = buildRenderData(data, updateRecipeEta(pos, data, true, System.currentTimeMillis()));
             CACHE.put(pos, new Entry(data, renderData, System.currentTimeMillis(), smoothedRate, eta));
         }
     }
@@ -112,6 +128,23 @@ public class ClientTelemetryCache {
 
             CachedHudRenderData renderData = buildRenderData(data);
             CACHE.put(pos, new Entry(data, renderData, System.currentTimeMillis(), smoothedRate, eta));
+        }
+    }
+
+    public static void touch(BlockPos pos, Direction face) {
+        if (pos == null) {
+            return;
+        }
+        Entry entry = CACHE.get(pos);
+        long now = System.currentTimeMillis();
+        if (entry != null && entry.data().sampledFace() == face && now - entry.receivedTimeMs() <= EXPIRE_MS) {
+            CACHE.put(pos, new Entry(entry.data(), entry.renderData(), now,
+                    entry.smoothedNetRate(), entry.etaResult()));
+        }
+
+        RateSample sample = RATE_CACHE.get(new RateKey(pos, face, true));
+        if (sample != null && now - sample.timeMs() <= EXPIRE_MS) {
+            updateLiveRates(pos, sample.data(), true, now);
         }
     }
 
@@ -161,16 +194,99 @@ public class ClientTelemetryCache {
     }
 
     public static void remove(BlockPos pos) {
-        if (pos != null) {
+        if (pos != null && !PinnedTargetManager.isPinned(pos)) {
             CACHE.remove(pos);
+            RECIPE_CACHE.remove(pos);
+            RATE_CACHE.keySet().removeIf(key -> key.pos().equals(pos));
         }
     }
 
     public static void clear() {
         CACHE.clear();
+        RECIPE_CACHE.clear();
+        RATE_CACHE.clear();
+    }
+
+    public static LiveRates calculateLiveRates(TelemetryData current, TelemetryData previous, long elapsedMs) {
+        if (current == null || previous == null || elapsedMs <= 0 || elapsedMs > EXPIRE_MS
+                || current.sampledFace() != previous.sampledFace()) return LiveRates.EMPTY;
+        var now = current.resourceSnapshot();
+        var before = previous.resourceSnapshot();
+        Float items = current.hasItems() && previous.hasItems() && !current.isItemsDisabledByServer()
+                && now != null && before != null && now.items() >= 0 && before.items() >= 0
+                ? (now.items() - before.items()) * (1000f / elapsedMs) : null;
+        Float fluid = current.hasFluids() && previous.hasFluids() && !current.isFluidsDisabledByServer()
+                && current.fluidCapacity() > 0 && current.fluidCapacity() == previous.fluidCapacity()
+                && (current.fluidAmount() == 0 || previous.fluidAmount() == 0
+                    || java.util.Objects.equals(current.fluidName(), previous.fluidName()))
+                ? (current.fluidAmount() - previous.fluidAmount()) * (50f / elapsedMs) : null;
+        Float energy = current.hasEnergy() && previous.hasEnergy() && !current.isEnergyDisabledByServer()
+                && now != null && before != null && now.energy() >= 0 && before.energy() >= 0
+                ? (now.energy() - before.energy()) * (50f / elapsedMs) : null;
+        return new LiveRates(items, fluid, energy);
+    }
+
+    public static LiveRates getLiveRates(BlockPos pos, TelemetryData data) {
+        if (pos == null || data == null) return LiveRates.EMPTY;
+        sweepIfDue();
+        long now = System.currentTimeMillis();
+        Entry entry = CACHE.get(pos);
+        boolean synced = entry != null && entry.data() == data && now - entry.receivedTimeMs() <= EXPIRE_MS;
+        RateSample sample = RATE_CACHE.get(new RateKey(pos, data.sampledFace(), synced));
+        if (sample != null && sample.data() == data) {
+            return now - sample.timeMs() <= EXPIRE_MS ? sample.rates() : LiveRates.EMPTY;
+        }
+        return updateLiveRates(pos, data, synced, now);
+    }
+
+    private static LiveRates updateLiveRates(BlockPos pos, TelemetryData data, boolean synced, long now) {
+        RateKey key = new RateKey(pos.immutable(), data.sampledFace(), synced);
+        RateSample previous = RATE_CACHE.get(key);
+        LiveRates rates = calculateLiveRates(data, previous != null ? previous.data() : null,
+                previous != null ? now - previous.timeMs() : 0);
+        RATE_CACHE.put(key, new RateSample(data, now, rates));
+        return rates;
+    }
+
+    public static long calculateRecipeEta(RecipeData current, RecipeData previous, long elapsedMs) {
+        if (current == null || !current.hasProgress() || !current.active() || current.isStalled()) return -1;
+        if (current.progress() == current.maxProgress()) return 0;
+        if (previous == null || !previous.active() || previous.isStalled() || elapsedMs <= 0 || elapsedMs > EXPIRE_MS
+                || current.maxProgress() != previous.maxProgress() || current.progress() <= previous.progress()) return -1;
+        return (long) Math.ceil((current.maxProgress() - current.progress()) * (double) elapsedMs
+                / (current.progress() - previous.progress()) / 1000.0);
+    }
+
+    public static long getRecipeEta(BlockPos pos, TelemetryData data) {
+        if (pos == null) return -1;
+        sweepIfDue();
+        Entry entry = CACHE.get(pos);
+        boolean synced = entry != null && entry.data() == data && System.currentTimeMillis() - entry.receivedTimeMs() <= EXPIRE_MS;
+        return updateRecipeEta(pos, data, synced, System.currentTimeMillis());
+    }
+
+    private static long updateRecipeEta(BlockPos pos, TelemetryData data, boolean synced, long now) {
+        RecipeData recipe = data != null ? data.recipeData() : null;
+        if (recipe == null) {
+            RECIPE_CACHE.remove(pos);
+            return -1;
+        }
+        RecipeSample previous = RECIPE_CACHE.get(pos);
+        if (previous != null && previous.synced() != synced) previous = null;
+        if (previous != null && recipe.equals(previous.data())) {
+            return now - previous.timeMs() <= EXPIRE_MS ? previous.etaSeconds() : -1;
+        }
+        long eta = calculateRecipeEta(recipe, previous != null ? previous.data() : null,
+                previous != null ? now - previous.timeMs() : 0);
+        RECIPE_CACHE.put(pos.immutable(), new RecipeSample(recipe, now, eta, synced));
+        return eta;
     }
 
     public static CachedHudRenderData buildRenderData(TelemetryData data) {
+        return buildRenderData(data, -1);
+    }
+
+    private static CachedHudRenderData buildRenderData(TelemetryData data, long recipeEta) {
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
 
@@ -226,6 +342,10 @@ public class ClientTelemetryCache {
             compactMetricColor = idleColor;
         }
 
+        if (data.recipeData() != null && data.recipeData().hasProgress()) {
+            compactMetricStr = MetricResolver.formatRecipeProgress(data.recipeData(), recipeEta);
+            compactMetricColor = MetricResolver.getRecipeColor(data);
+        }
         Component compactTitleComp = Component.translatable("machinemetrics.hud.title");
         Component compactMetricComp = Component.literal(compactMetricStr);
 
@@ -234,12 +354,19 @@ public class ClientTelemetryCache {
         int compactWidth = Math.max(110, Math.max(compactTitleWidth, compactMetricWidth) + 30);
         int compactHeight = 30;
         int compactBadgeColor = getStatusColor(data.bottleneckState());
+        if (data.recipeData() != null && data.recipeData().isStalled()) compactBadgeColor = MetricResolver.getRecipeColor(data);
 
         Component detailedTitleComp = Component.translatable("machinemetrics.hud.detailed_title");
-        Component detailedStateComp = getStateComponent(data.bottleneckState());
+        Component detailedStateComp = MetricResolver.getMachineStateComponent(data);
         int detailedStateColor = getStatusColor(data.bottleneckState());
+        if (data.recipeData() != null && data.recipeData().isStalled()) detailedStateColor = MetricResolver.getRecipeColor(data);
 
         List<RenderRow> detailedRows = new ArrayList<>();
+        if (data.recipeData() != null && data.recipeData().hasProgress()) {
+            String value = MetricResolver.formatRecipeProgress(data.recipeData(), recipeEta);
+            detailedRows.add(new RenderRow(Component.translatable("machinemetrics.metrics.recipe_progress"),
+                    Component.literal(value), MetricResolver.getRecipeColor(data), font != null ? font.width(value) : 0));
+        }
 
         if (data.hasKinetic() || Math.abs(data.kineticSpeed()) > 0f || data.kineticCapacity() > 0f) {
             String dirSuffix = (data.kineticDirection() != null && data.kineticDirection() != CreateKineticInspector.RotationDirection.STATIONARY)
@@ -585,48 +712,24 @@ public class ClientTelemetryCache {
 
     private static String formatItemRate(float rate) {
         if (rate <= 0.001f) return Component.translatable("machinemetrics.metrics.none").getString();
-        if (rate < 1.0f) {
-            return String.format("%.2f /s", rate);
-        } else {
-            return String.format("%.1f /s", rate);
-        }
+        boolean compact = ClientConfig.COMPACT_NUMBERS == null || ClientConfig.COMPACT_NUMBERS.get();
+        return MetricResolver.formatItemRate(rate, compact);
     }
 
     private static String formatEnergyRate(float rate) {
-        float abs = Math.abs(rate);
-        if (abs <= 0.001f) return Component.translatable("machinemetrics.metrics.none").getString();
-        String prefix = rate > 0 ? "+" : (rate < 0 ? "-" : "");
-        if (abs >= 1_000_000f) {
-            return String.format("%s%.2f MFE/t", prefix, abs / 1_000_000f);
-        } else if (abs >= 1_000f) {
-            return String.format("%s%.1f kFE/t", prefix, abs / 1_000f);
-        } else if (abs < 1.0f) {
-            return String.format("%s%.2f FE/t", prefix, abs);
-        } else {
-            return String.format("%s%.0f FE/t", prefix, abs);
-        }
+        return MetricResolver.formatEnergyRate(rate);
     }
 
     private static String formatFluidRate(float rate) {
         if (rate <= 0.001f) return Component.translatable("machinemetrics.metrics.none").getString();
-        if (rate >= 1_000f) {
-            return String.format("%.2f B/s", rate / 1_000f);
-        } else if (rate < 1.0f) {
-            return String.format("%.2f mB/s", rate);
-        } else {
-            return String.format("%.1f mB/s", rate);
-        }
+        boolean compact = ClientConfig.COMPACT_NUMBERS == null || ClientConfig.COMPACT_NUMBERS.get();
+        return MetricResolver.formatFluidRate(rate, compact);
     }
 
     private static String formatChemicalRate(float rate) {
         if (rate <= 0.001f) return Component.translatable("machinemetrics.metrics.none").getString();
-        if (rate >= 1_000f) {
-            return String.format("%.2f B/s", rate / 1_000f);
-        } else if (rate < 1.0f) {
-            return String.format("%.2f mB/s", rate);
-        } else {
-            return String.format("%.1f mB/s", rate);
-        }
+        boolean compact = ClientConfig.COMPACT_NUMBERS == null || ClientConfig.COMPACT_NUMBERS.get();
+        return MetricResolver.formatFluidRate(rate, compact);
     }
 }
 

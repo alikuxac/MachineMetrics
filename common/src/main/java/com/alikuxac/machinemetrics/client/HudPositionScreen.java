@@ -3,24 +3,26 @@ package com.alikuxac.machinemetrics.client;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector;
 import com.alikuxac.machinemetrics.compat.ae2.AE2NetworkInspector.AE2StabilityState;
 import com.alikuxac.machinemetrics.compat.create.CreateKineticInspector;
-import com.alikuxac.machinemetrics.compat.infohud.InfoHudDetector;
 import com.alikuxac.machinemetrics.compat.mekanism.MekanismChemicalInspector;
 import com.alikuxac.machinemetrics.config.ClientConfig;
 import com.alikuxac.machinemetrics.telemetry.TelemetryData;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import net.neoforged.neoforge.common.ModConfigSpec;
+import com.alikuxac.machinemetrics.platform.config.Config;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class HudPositionScreen extends Screen {
 
     private boolean isDragging = false;
+    private int[] previewBounds;
     private int dragMouseStartX = 0;
     private int dragMouseStartY = 0;
     private int dragInitialOffsetX = 0;
@@ -29,6 +31,7 @@ public class HudPositionScreen extends Screen {
     private Button anchorButton;
     private Button presetButton;
     private Button titleToggleButton;
+    private Button compactNumbersButton;
 
     private enum PresetType {
         FULL_DIAGNOSTIC("machinemetrics.preset.full_diagnostic"),
@@ -154,6 +157,7 @@ public class HudPositionScreen extends Screen {
     @Override
     protected void init() {
         refreshAvailablePresets();
+        addRenderableOnly(this::renderPreview);
 
         int buttonWidth = 140;
         int buttonHeight = 20;
@@ -182,6 +186,78 @@ public class HudPositionScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> {
             onClose();
         }).bounds(this.width - 70, 8, 60, 20).build());
+
+        int sliderWidth = Math.min(140, (this.width - 20) / 2);
+        int sliderGap = 10;
+        int sliderY = this.height - 78;
+        int leftSliderX = this.width / 2 - sliderWidth - sliderGap / 2;
+        int rightSliderX = this.width / 2 + sliderGap / 2;
+        addRenderableWidget(createScaleSlider(leftSliderX, sliderY, sliderWidth));
+        addRenderableWidget(createOpacitySlider(rightSliderX, sliderY, sliderWidth));
+
+        compactNumbersButton = Button.builder(getCompactNumbersButtonText(), b -> toggleCompactNumbers())
+                .bounds(this.width / 2 - 90, this.height - 54, 180, 20)
+                .build();
+        addRenderableWidget(compactNumbersButton);
+    }
+
+    private AbstractSliderButton createScaleSlider(int x, int y, int width) {
+        double scale = ClientConfig.HUD_SCALE != null ? ClientConfig.HUD_SCALE.get() : 1.0;
+        return new AbstractSliderButton(x, y, width, 20, getScaleSliderText(scale), (scale - 0.5) / 2.5) {
+            @Override
+            protected void updateMessage() {
+                double scale = Math.round((0.5 + this.value * 2.5) * 20.0) / 20.0;
+                setMessage(getScaleSliderText(scale));
+            }
+
+            @Override
+            protected void applyValue() {
+                if (ClientConfig.HUD_SCALE != null) {
+                    double scale = Math.round((0.5 + this.value * 2.5) * 20.0) / 20.0;
+                    ClientConfig.HUD_SCALE.set(scale);
+                }
+            }
+        };
+    }
+
+    private AbstractSliderButton createOpacitySlider(int x, int y, int width) {
+        int opacity = ClientConfig.BACKGROUND_OPACITY != null ? ClientConfig.BACKGROUND_OPACITY.get() : 144;
+        return new AbstractSliderButton(x, y, width, 20, getOpacitySliderText(opacity), opacity / 255.0) {
+            @Override
+            protected void updateMessage() {
+                setMessage(getOpacitySliderText((int) Math.round(this.value * 255.0)));
+            }
+
+            @Override
+            protected void applyValue() {
+                if (ClientConfig.BACKGROUND_OPACITY != null) {
+                    ClientConfig.BACKGROUND_OPACITY.set((int) Math.round(this.value * 255.0));
+                }
+            }
+        };
+    }
+
+    private Component getScaleSliderText(double scale) {
+        return Component.translatable("machinemetrics.hud.scale", String.format(Locale.ROOT, "%.2f", scale));
+    }
+
+    private Component getOpacitySliderText(int opacity) {
+        return Component.translatable("machinemetrics.hud.opacity", Math.round(opacity * 100.0 / 255.0));
+    }
+
+    private Component getCompactNumbersButtonText() {
+        boolean compact = ClientConfig.COMPACT_NUMBERS == null || ClientConfig.COMPACT_NUMBERS.get();
+        return Component.translatable("machinemetrics.hud.compact_numbers",
+                Component.translatable(compact ? "machinemetrics.hud.value.on" : "machinemetrics.hud.value.off"));
+    }
+
+    private void toggleCompactNumbers() {
+        if (ClientConfig.COMPACT_NUMBERS != null) {
+            ClientConfig.COMPACT_NUMBERS.set(!ClientConfig.COMPACT_NUMBERS.get());
+        }
+        if (compactNumbersButton != null) {
+            compactNumbersButton.setMessage(getCompactNumbersButtonText());
+        }
     }
 
     private Component getTitleButtonText(boolean showTitle) {
@@ -362,7 +438,7 @@ public class HudPositionScreen extends Screen {
         }
     }
 
-    private static void setSafe(ModConfigSpec.BooleanValue config, boolean val) {
+    private static void setSafe(Config.Value<Boolean> config, boolean val) {
         if (config != null) config.set(val);
     }
 
@@ -408,74 +484,41 @@ public class HudPositionScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-
         graphics.centeredText(this.font, this.title, this.width / 2, 8, 0xFFFFFF);
         graphics.centeredText(this.font, Component.translatable("machinemetrics.hud.drag_hint"), this.width / 2, 20, 0xAAAAAA);
+    }
 
-        TelemetryData sampleData = createSampleTelemetryData();
-        List<TelemetryHudRenderer.HudLine> lines = sampleHudLines(sampleData);
-
-        int[] box = computeSampleBox(lines);
-        int boxWidth = box[0];
-        int boxHeight = box[1];
-
-        int[] coords = TelemetryHudRenderer.calculateRenderCoordinates(boxWidth, boxHeight, this.width, this.height);
-        int renderX = coords[0];
-        int renderY = coords[1];
-
-        int bgColor = ClientConfig.parseHexColor(ClientConfig.BACKGROUND_COLOR, 0x90000000);
+    private void renderPreview(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        List<TelemetryHudRenderer.HudLine> lines = getPreviewLines();
         int borderColor = isDragging ? 0xFFFFFFFF : ClientConfig.parseHexColor(ClientConfig.BORDER_COLOR, 0xFF00FFCC);
-
-        float scale = TelemetryHudRenderer.getHudScale();
-        graphics.pose().pushMatrix();
-        TelemetryHudRenderer.applyHudScale(graphics, renderX, renderY, scale);
-
-        int paddingX = 8;
-        int paddingY = 6;
-        int lineHeight = this.font.lineHeight + 3;
-
-        graphics.fill(renderX, renderY, renderX + boxWidth, renderY + boxHeight, bgColor);
-        graphics.outline(renderX, renderY, boxWidth, boxHeight, borderColor);
-
-        int currentY = renderY + paddingY;
-        for (TelemetryHudRenderer.HudLine line : lines) {
-            graphics.text(this.font, line.text(), renderX + paddingX, currentY, line.color());
-            currentY += lineHeight;
-        }
-
-        graphics.pose().popMatrix();
-
-        if (isMouseOverBox(mouseX, mouseY, renderX, renderY, boxWidth, boxHeight, scale)) {
-            graphics.text(this.font, Component.translatable("machinemetrics.hud.drag_action"), renderX, renderY - 10, 0xFFFF55);
+        int[] box = TelemetryHudRenderer.renderAdaptiveHud(graphics, minecraft, lines, -1, -1, borderColor);
+        previewBounds = box;
+        if (isMouseOverBox(mouseX, mouseY, box[0], box[1], box[2], box[3])) {
+            graphics.text(font, Component.translatable("machinemetrics.hud.drag_action"), box[0], box[1] - 10, 0xFFFF55);
         }
     }
 
-    private List<TelemetryHudRenderer.HudLine> sampleHudLines(TelemetryData sampleData) {
-        List<TelemetryHudRenderer.HudLine> lines = TelemetryHudRenderer.buildHudLines("Sample Generator", sampleData);
-        if (lines.isEmpty()) {
-            lines = List.of(new TelemetryHudRenderer.HudLine(Component.translatable("machinemetrics.hud.all_hidden"), 0xAAAAAA));
+    private List<TelemetryHudRenderer.HudLine> getPreviewLines() {
+        TelemetryData data = createSampleTelemetryData();
+        String name = Component.translatable("machinemetrics.hud.sample_machine").getString();
+        var rates = new ClientTelemetryCache.LiveRates(12.5f, -12.5f, 1500f);
+        if (minecraft != null && minecraft.level != null
+                && minecraft.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit) {
+            TelemetryData actual = ClientTelemetryCache.get(hit.getBlockPos());
+            if (!actual.isEmpty()) {
+                data = actual;
+                name = MetricResolver.getBlockOrMachineName(minecraft.level, hit.getBlockPos());
+                rates = ClientTelemetryCache.getLiveRates(hit.getBlockPos(), actual);
+            }
         }
-        return lines;
+        List<TelemetryHudRenderer.HudLine> lines = TelemetryHudRenderer.buildHudLines(name, data, null, -1, rates);
+        return lines.isEmpty() ? List.of(new TelemetryHudRenderer.HudLine(
+                Component.translatable("machinemetrics.hud.all_hidden"), 0xAAAAAA)) : lines;
     }
 
-    private int[] computeSampleBox(List<TelemetryHudRenderer.HudLine> lines) {
-        int maxLineWidth = 0;
-        for (TelemetryHudRenderer.HudLine line : lines) {
-            int w = this.font.width(line.text());
-            if (w > maxLineWidth) maxLineWidth = w;
-        }
-        int paddingX = 8;
-        int paddingY = 6;
-        int lineHeight = this.font.lineHeight + 3;
-        int boxWidth = maxLineWidth + (paddingX * 2);
-        int boxHeight = (lines.size() * lineHeight) + (paddingY * 2) - 2;
-        return new int[]{boxWidth, boxHeight};
-    }
-
-    private boolean isMouseOverBox(int mouseX, int mouseY, int boxX, int boxY, int boxWidth, int boxHeight, float scale) {
-        int scaledW = Math.round(boxWidth * scale);
-        int scaledH = Math.round(boxHeight * scale);
-        return mouseX >= boxX && mouseX <= boxX + scaledW && mouseY >= boxY && mouseY <= boxY + scaledH;
+    private boolean isMouseOverBox(int mouseX, int mouseY, int boxX, int boxY, int boxWidth, int boxHeight) {
+        return mouseX >= boxX && mouseX <= boxX + boxWidth
+                && mouseY >= boxY && mouseY <= boxY + boxHeight;
     }
 
     @Override
@@ -483,16 +526,10 @@ public class HudPositionScreen extends Screen {
         double mouseX = event.x();
         double mouseY = event.y();
         int button = event.button();
+        if (super.mouseClicked(event, doubleClick)) return true;
         if (button == 0) {
-            TelemetryData sampleData = createSampleTelemetryData();
-            List<TelemetryHudRenderer.HudLine> lines = sampleHudLines(sampleData);
-            int[] box = computeSampleBox(lines);
-
-            int[] coords = TelemetryHudRenderer.calculateRenderCoordinates(box[0], box[1], this.width, this.height);
-            int renderX = coords[0];
-            int renderY = coords[1];
-
-            if (isMouseOverBox((int) mouseX, (int) mouseY, renderX, renderY, box[0], box[1], TelemetryHudRenderer.getHudScale())) {
+            if (previewBounds != null && isMouseOverBox((int) mouseX, (int) mouseY,
+                    previewBounds[0], previewBounds[1], previewBounds[2], previewBounds[3])) {
                 isDragging = true;
                 dragMouseStartX = (int) mouseX;
                 dragMouseStartY = (int) mouseY;
@@ -501,12 +538,13 @@ public class HudPositionScreen extends Screen {
                 return true;
             }
         }
-        return super.mouseClicked(event, doubleClick);
+        return false;
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (event.button() == 0) {
+        int button = event.button();
+        if (button == 0) {
             isDragging = false;
         }
         return super.mouseReleased(event);
@@ -586,10 +624,17 @@ public class HudPositionScreen extends Screen {
         if (ClientConfig.SPEC != null) {
             try {
                 ClientConfig.SPEC.save();
-            } catch (Throwable t) {
-                com.mojang.logging.LogUtils.getLogger()
-                        .warn("[Machinemetrics] Failed to save HUD position config", t);
+            } catch (Throwable ignored) {
             }
+        }
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        if (this.minecraft != null && this.minecraft.level == null) {
+            super.extractBackground(graphics, mouseX, mouseY, partialTick);
+        } else {
+            super.extractBackground(graphics, mouseX, mouseY, partialTick);
         }
     }
 
